@@ -185,16 +185,24 @@ export const INV_ROJO = 5
 /** Existencia en NARANJA: ya hay que irla pidiendo. */
 export const INV_NARANJA = 8
 
-/** ¿El usuario puede EDITAR este proyecto?
+/** ¿El usuario puede RECHAZAR (eliminar con motivo) este proyecto?
  *  - Admin / Super Admin: siempre.
  *  - Ventas: solo el suyo y solo ANTES de confirmar la venta (etapa "registro").
  *  - Otros roles: no. */
-export const canEditProject = (user: User | null | undefined, p: Project) => {
+export const canRejectProject = (user: User | null | undefined, p: Project) => {
   if (!user) return false
   if (isAdminRole(user.role)) return true
   if (user.role === 'ventas') return p.seller === user.id && p.stage === 'registro'
   return false
 }
+/** Personas (por correo) que pueden EDITAR los datos de cualquier proyecto aunque su rol
+ *  no lo permita. David Ríos (Marketing) ve Proyectos con la vista de Logística y además
+ *  corrige sus datos (origen, anuncio, prospecto de origen…). NO incluye rechazar/eliminar. */
+export const PROJECT_EDIT_EMAILS = ['drios@ccracksmexico.com']
+/** ¿El usuario puede EDITAR los datos de este proyecto? Los mismos que pueden rechazarlo
+ *  (admin siempre; ventas el suyo en "registro") más las personas de PROJECT_EDIT_EMAILS. */
+export const canEditProject = (user: User | null | undefined, p: Project) =>
+  canRejectProject(user, p) || (!!user?.email && PROJECT_EDIT_EMAILS.includes(user.email.toLowerCase()))
 
 /* ---- The 11 pipeline stages (exact, in order) ---- */
 export const STAGES: Stage[] = [
