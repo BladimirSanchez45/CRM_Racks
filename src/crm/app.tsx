@@ -72,8 +72,8 @@ const NAV: { id: Route; label: string; icon: IconName; countKey?: CountKey; admi
   { id: 'suppliers',   label: 'Proveedores',  icon: 'suppliers',   section: 'Compras' },
   { id: 'orders',      label: 'Órdenes de Compra', icon: 'orders',  section: 'Compras' },
   // Fechas de entrega: una fila por OC con su fecha de entrega y comentarios. La ven TODOS
-  // los roles (está en cada lista de ROLE_ROUTES). Admin y logística capturan; ventas
-  // consulta SOLO las de sus proyectos; el resto consulta todas.
+  // los roles (está en cada lista de ROLE_ROUTES). Admin, dirección y David
+  // Ríos capturan; ventas consulta SOLO las de sus proyectos; el resto consulta todas.
   { id: 'entregas',    label: 'Fechas de entrega', icon: 'calendar', section: 'Compras' },
   // Pedidos de material: qué está pedido y cuándo llega. Almacén, Logística y Admin
   // (Dirección en solo lectura); Javier Castañeda entra por correo (EXTRA_ROUTES).
