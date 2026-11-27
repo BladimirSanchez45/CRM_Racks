@@ -5,11 +5,11 @@
 //
 //  - La fecha de entrega es la MISMA "Fecha estimada de entrega" de la OC
 //    (order.deliveryDate); aquí se puede capturar/corregir sin abrir la OC.
-//  - Ventas solo ve las OC de SUS proyectos y no edita (consulta).
-//  - Editan admin y logística; dirección consulta.
+//  - La ven TODOS los roles. Ventas solo ve las OC de SUS proyectos; el resto, todas.
+//  - Editan admin, logística y David Ríos; los demás solo consultan.
 // ============================================================
 import * as React from 'react'
-import { useStore, sel, fmtDateShort, daysBetween, isAdminRole } from '../../core/data'
+import { useStore, sel, fmtDateShort, daysBetween, isAdminRole, PROJECT_EDIT_EMAILS } from '../../core/data'
 import { Select, Seg, Empty, KPI, useFitTableHeight } from '../../core/ui'
 import { Icon } from '../../core/icons'
 import type { Order, Project } from '../../core/types'
@@ -47,8 +47,10 @@ export function EntregasPage() {
   const { state, dispatch } = useStore()
   const me = state.currentUser
   const isVentas = me?.role === 'ventas'
-  // Capturan la fecha y el comentario: admin y logística. Ventas y dirección solo consultan.
+  // Capturan la fecha y el comentario: admin, logística y quienes editan proyectos por
+  // correo (David Ríos). Todos los demás roles solo consultan.
   const canEdit = isAdminRole(me?.role) || me?.role === 'logistica'
+    || (!!me?.email && PROJECT_EDIT_EMAILS.includes(me.email.toLowerCase()))
 
   const [q, setQ] = React.useState('')
   const [fSeller, setFSeller] = React.useState('')

@@ -71,8 +71,9 @@ const NAV: { id: Route; label: string; icon: IconName; countKey?: CountKey; admi
   { id: 'layouts',     label: 'Conteo de layout', icon: 'ruler',   section: 'Comercial' },
   { id: 'suppliers',   label: 'Proveedores',  icon: 'suppliers',   section: 'Compras' },
   { id: 'orders',      label: 'Órdenes de Compra', icon: 'orders',  section: 'Compras' },
-  // Fechas de entrega: una fila por OC con su fecha de entrega y comentarios. Admin y
-  // logística capturan; ventas consulta SOLO las de sus proyectos; dirección consulta.
+  // Fechas de entrega: una fila por OC con su fecha de entrega y comentarios. La ven TODOS
+  // los roles (está en cada lista de ROLE_ROUTES). Admin y logística capturan; ventas
+  // consulta SOLO las de sus proyectos; el resto consulta todas.
   { id: 'entregas',    label: 'Fechas de entrega', icon: 'calendar', section: 'Compras' },
   // Pedidos de material: qué está pedido y cuándo llega. Almacén, Logística y Admin
   // (Dirección en solo lectura); Javier Castañeda entra por correo (EXTRA_ROUTES).
@@ -110,16 +111,16 @@ const ROLE_ROUTES: Partial<Record<Role, Route[]>> = {
   ],
   // Almacén: SOLO su cola de trabajo y su inventario (+ panel recortado, agenda
   // y configuración). Nada de proyectos, pagos, comisiones ni movimientos.
-  almacen: ['dashboard', 'almacen', 'inventario', 'pedidos', 'agenda', 'vacaciones', 'ventas_stats', 'settings'],
+  almacen: ['dashboard', 'almacen', 'inventario', 'pedidos', 'entregas', 'agenda', 'vacaciones', 'ventas_stats', 'settings'],
   ventas: ['dashboard', 'agenda', 'vacaciones', 'prospectos', 'perdidos', 'projects', 'orders', 'entregas', 'ventas_stats', 'layouts', 'settings'],
   // Logística: ve todos los proyectos, OC y proveedores, más sus módulos propios.
   // (Sin pagos, cobranza, clientes ni comisiones.)
   logistica: ['dashboard', 'agenda', 'vacaciones', 'projects', 'suppliers', 'orders', 'entregas', 'asignacion', 'remisiones', 'internal_payments', 'inventario', 'pedidos', 'ventas_stats', 'settings'],
   // Ingeniería: por ahora SOLO proyectos (solo lectura). Se ampliará después.
-  ingenieria: ['dashboard', 'agenda', 'vacaciones', 'projects', 'ventas_stats', 'layouts', 'settings'],
+  ingenieria: ['dashboard', 'agenda', 'vacaciones', 'projects', 'entregas', 'ventas_stats', 'layouts', 'settings'],
   // Marketing: Estadísticas por origen, Campañas y Prospectos (solo lectura, ve a
   // todo el equipo) + agenda, metas y configuración personal.
-  marketing: ['agenda', 'vacaciones', 'prospectos', 'estadisticas', 'campaigns', 'ventas_stats', 'settings'],
+  marketing: ['agenda', 'vacaciones', 'prospectos', 'estadisticas', 'campaigns', 'entregas', 'ventas_stats', 'settings'],
 }
 /** Vistas EXTRA por persona (por correo), además de las de su rol. Cada vista se le
  *  muestra CON EL ROL indicado (ver `ViewAsRole`), así que puede hacer en ella lo
@@ -127,7 +128,7 @@ const ROLE_ROUTES: Partial<Record<Role, Route[]>> = {
  *  y de Almacén como ellos. No incluye el Panel. */
 const EXTRA_ROUTES: Record<string, Partial<Record<Route, Role>>> = {
   'drios@ccracksmexico.com': {
-    projects: 'logistica', suppliers: 'logistica', orders: 'logistica', entregas: 'logistica',
+    projects: 'logistica', suppliers: 'logistica', orders: 'logistica',
     asignacion: 'logistica', remisiones: 'logistica', internal_payments: 'logistica',
     almacen: 'almacen', inventario: 'almacen', pedidos: 'logistica',
   },
