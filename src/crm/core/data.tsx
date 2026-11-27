@@ -45,7 +45,7 @@ import {
   fetchMyProfile, signOut, loadAll,
   touchActivity, clearActivity, inactivityExpired,
   saveProject, deleteProject as apiDeleteProject,
-  saveOrder, deleteOrder as apiDeleteOrder,
+  saveOrder, saveOrderEntrega, deleteOrder as apiDeleteOrder,
   savePayment, deletePayment as apiDeletePayment,
   saveClientPayment, deleteClientPayment as apiDeleteClientPayment,
   saveCommission, deleteCommission, saveClientRow, deleteClient as apiDeleteClient, saveSupplierRow, deleteSupplier as apiDeleteSupplier, saveSeller, deleteSeller as apiDeleteSeller,
@@ -955,12 +955,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         rawDispatch({ type: 'UPSERT_ORDER', order: full })
         persist([() => saveOrder(full)]); return
       }
+      // Fecha de entrega / comentario de una OC desde la vista "Fechas de entrega": UPDATE
+      // parcial (no pasa por SAVE_ORDER, así no dispara almacén, comisiones ni reescribe la OC).
+      case 'SET_ORDER_ENTREGA': {
+        const o = s.orders.find(x => x.id === action.id); if (!o) return
+        const next: Order = { ...o }
+        if (action.deliveryDate !== undefined) { if (action.deliveryDate) next.deliveryDate = action.deliveryDate; else delete next.deliveryDate }
+        if (action.deliveryNotes !== undefined) { const t = action.deliveryNotes.trim(); if (t) next.deliveryNotes = t; else delete next.deliveryNotes }
+        rawDispatch({ type: 'UPSERT_ORDER', order: next })
+        persist([() => saveOrderEntrega(action.id, { deliveryDate: action.deliveryDate, deliveryNotes: action.deliveryNotes })]); return
+      }
       case 'SAVE_ORDER': {
         // La bandera de consumo a mano no la edita el formulario de la OC: se conserva la que ya tenía.
         const prevOrder = action.order.id ? s.orders.find(o => o.id === action.order.id) : undefined
         const full: Order = {
           ...(action.order as Order), id: action.order.id ?? uid('oc'),
           ...((action.order.consumoManual ?? prevOrder?.consumoManual) ? { consumoManual: true } : {}),
+          // El comentario de entrega tampoco lo edita el formulario (vista "Fechas de entrega"):
+          // se conserva en pantalla; en la base no se toca porque no va en el upsert.
+          ...((action.order.deliveryNotes ?? prevOrder?.deliveryNotes) ? { deliveryNotes: action.order.deliveryNotes ?? prevOrder?.deliveryNotes } : {}),
         }
         rawDispatch({ type: 'UPSERT_ORDER', order: full })
         const thunks: (() => Promise<void>)[] = [() => saveOrder(full)]

@@ -820,7 +820,11 @@ export function ProjectForm({ project, prefill, onClose, onSaved }: { project?: 
   const faltaDivision = !p.division
   // Estado de la república: obligatorio al registrar (dirige las campañas de marketing).
   const faltaEntidad = !p.entidad
-  const valid = p.client && p.city && p.seller && (!isNew || (!faltaDivision && !faltaEntidad))
+  // Comprobante de anticipo: obligatorio al REGISTRAR la venta (sin anticipo no hay venta).
+  // Los proyectos que ya existen sin él se pueden seguir editando.
+  const faltaAnticipo = isNew && !p.docs.anticipo?.ok
+  const valid = p.client && p.city && p.seller && (!isNew || (!faltaDivision && !faltaEntidad && !faltaAnticipo))
+  const docLabel = (d: { key: DocKey; label: string }) => d.key === 'anticipo' && isNew ? 'Comprobante de anticipo * (obligatorio)' : d.label
   const ventaSub = +(p.ventaSubtotal || 0)
   const ventaIva = ventaSub * 0.16
   const ventaTotal = ventaSub * 1.16
@@ -851,6 +855,7 @@ export function ProjectForm({ project, prefill, onClose, onSaved }: { project?: 
       onClose={requestClose}
       footer={<>
         <button className="btn btn-ghost" onClick={requestClose}>Cancelar</button>
+        {faltaAnticipo && <span className="text-[12px] font-semibold" style={{ color: 'var(--danger)' }}>Falta el comprobante de anticipo</span>}
         <button className={'btn btn-primary' + (!valid ? ' opacity-50 cursor-not-allowed' : '')} disabled={!valid} onClick={save}>
           <Icon name="check" size={15} /> {isNew ? 'Registrar proyecto' : 'Guardar cambios'}
         </button>
@@ -986,7 +991,7 @@ export function ProjectForm({ project, prefill, onClose, onSaved }: { project?: 
             <DocListField label="Cotización" docs={p.docs.cotizacion || []} folder={docFolder} accept=".pdf,.jpg,.jpeg,.png"
               onAdd={v => addDocLista('cotizacion', v)} onRemove={i => removeDocLista('cotizacion', i)} />
             {DOC_LABELS.filter((_, i) => i % 2 === 0).map(d => (
-              <FileField key={d.key} label={d.label} value={p.docs[d.key]?.name} path={p.docs[d.key]?.path} folder={docFolder} onChange={v => setDoc(d.key, v)} accept=".pdf,.xlsx,.xls,.jpg,.png,.dwg" />
+              <FileField key={d.key} label={docLabel(d)} value={p.docs[d.key]?.name} path={p.docs[d.key]?.path} folder={docFolder} onChange={v => setDoc(d.key, v)} accept=".pdf,.xlsx,.xls,.jpg,.png,.dwg" />
             ))}
             <DocListField label="Excel" docs={p.docs.excel || []} folder={docFolder} accept=".xlsx,.xlsm,.xls,.csv"
               onAdd={v => addDocLista('excel', v)} onRemove={i => removeDocLista('excel', i)} />
@@ -994,7 +999,7 @@ export function ProjectForm({ project, prefill, onClose, onSaved }: { project?: 
           {/* Columna derecha */}
           <div className="flex flex-col gap-3.5">
             {DOC_LABELS.filter((_, i) => i % 2 === 1).map(d => (
-              <FileField key={d.key} label={d.label} value={p.docs[d.key]?.name} path={p.docs[d.key]?.path} folder={docFolder} onChange={v => setDoc(d.key, v)} accept=".pdf,.xlsx,.xls,.jpg,.png,.dwg" />
+              <FileField key={d.key} label={docLabel(d)} value={p.docs[d.key]?.name} path={p.docs[d.key]?.path} folder={docFolder} onChange={v => setDoc(d.key, v)} accept=".pdf,.xlsx,.xls,.jpg,.png,.dwg" />
             ))}
             <div className="field">
               <label>Evidencia de obra terminada ({(p.docs.evidencia || []).length})</label>

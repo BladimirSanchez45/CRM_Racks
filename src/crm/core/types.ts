@@ -150,6 +150,9 @@ export interface Order {
   file: string              // archivo adjunto (OC firmada) — nombre visible
   filePath?: string         // ruta del adjunto en Supabase Storage
   deliveryDate?: string     // fecha estimada de entrega de la OC
+  /** Comentario sobre la entrega (vista "Fechas de entrega"). Se guarda aparte del resto
+   *  de la OC (acción SET_ORDER_ENTREGA), no desde su formulario. Columna de step48. */
+  deliveryNotes?: string
   projectId?: string        // proyecto asociado
   items?: OcItem[]          // lista de materiales (opcional)
   cancelled?: boolean       // override manual → Estatus "Cancelada"
@@ -996,6 +999,9 @@ export type Action =
   | { type: 'TOGGLE_SUPPLIER'; id: string }
   | { type: 'DELETE_SUPPLIER'; id: string }
   | { type: 'SAVE_ORDER'; order: OrderInput }
+  // Fecha de entrega y/o comentario de una OC (vista "Fechas de entrega"). Solo toca los
+  // campos que vienen definidos; '' los borra.
+  | { type: 'SET_ORDER_ENTREGA'; id: string; deliveryDate?: string; deliveryNotes?: string }
   /** Marca/desmarca el consumo de inventario de la OC como resuelto a mano. */
   | { type: 'SET_ORDER_CONSUMO_MANUAL'; id: string; manual: boolean }
   | { type: 'DELETE_ORDER'; id: string }

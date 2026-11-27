@@ -330,6 +330,7 @@ function mapOrder(r: any): Order {
     responsible: r.responsible ?? '', file: r.file ?? '',
     ...(r.file_path ? { filePath: r.file_path } : {}),
     ...(r.delivery_date ? { deliveryDate: r.delivery_date } : {}),
+    ...(r.delivery_notes ? { deliveryNotes: r.delivery_notes } : {}),
     ...(r.project_id ? { projectId: r.project_id } : {}),
     ...(Array.isArray(r.items) && r.items.length ? { items: r.items } : {}),
     ...(r.cancelled ? { cancelled: true } : {}),
@@ -352,6 +353,18 @@ export async function fetchOrders(): Promise<Order[]> {
   return (data ?? []).map(mapOrder)
 }
 export const saveOrder = (o: Order) => upsert('orders', orderRow(o))
+/** Guarda SOLO la fecha de entrega y/o el comentario de entrega de una OC (vista "Fechas
+ *  de entrega"). Es un UPDATE parcial: no reescribe el resto de la OC, así que no pisa lo
+ *  que otra persona esté editando en ella. `delivery_notes` (step48) no va en orderRow:
+ *  por eso guardar la OC desde su formulario nunca borra el comentario. */
+export async function saveOrderEntrega(id: string, patch: { deliveryDate?: string; deliveryNotes?: string }): Promise<void> {
+  const row: Record<string, unknown> = {}
+  if (patch.deliveryDate !== undefined) row.delivery_date = orNull(patch.deliveryDate)
+  if (patch.deliveryNotes !== undefined) row.delivery_notes = patch.deliveryNotes.trim() || null
+  if (!Object.keys(row).length) return
+  const { error } = await supabase.from('orders').update(row).eq('id', id)
+  if (error) throw error
+}
 export const deleteOrder = (id: string) => removeRow('orders', id)
 
 /* ---- Pagos de OC ---- */
