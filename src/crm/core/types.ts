@@ -205,6 +205,25 @@ export interface RemisionItem {
   description: string       // Descripción del material
   qty: number               // Cantidad
   unit?: string             // Unidad (pza, tarima, ml…)
+  orderId?: string          // OC de la que salió la partida (vacío = capturada a mano / Excel)
+  orderNumber?: string      // Número de esa OC, copiado para el PDF y por si la OC cambia después
+}
+
+/** Cómo se entrega el material: el cliente lo recoge en almacén, se lleva a su
+ *  domicilio, o se manda a la sucursal de la paquetería (ocurre). */
+export type RemisionDeliveryType = 'recoleccion' | 'domicilio' | 'ocurre'
+
+/** Almacén del que sale el material: Guadalajara o Ciudad de México. */
+export type RemisionOrigin = 'GDL' | 'CDMX'
+
+/** Domicilio exacto de entrega de una remisión (columna `address`, step49). */
+export interface RemisionAddress {
+  calle?: string
+  numero?: string
+  colonia?: string
+  municipio?: string
+  estado?: string           // catálogo ESTADOS_MX
+  cp?: string
 }
 
 /** Remisión de salida del material hacia el destino del proyecto. */
@@ -214,7 +233,11 @@ export interface Remision {
   projectId: string         // Proyecto asociado
   date: string              // Fecha de salida
   carrierId?: string        // Proveedor de flete / transportista (Supplier)
-  destination: string       // Domicilio / ciudad de entrega
+  destination: string       // Domicilio en una línea (se arma de `address`; texto libre en remisiones viejas)
+  address?: RemisionAddress // Domicilio exacto por campos (step49)
+  deliveryType?: RemisionDeliveryType  // Cómo se entrega (step49); vacío en remisiones anteriores
+  origin?: RemisionOrigin   // Almacén del que sale el material (step49); vacío = GDL
+  division?: string         // Formato del PDF: 'CC Racks' | 'Racks Tapatíos' (DIVISIONES); vacío = CC Racks
   phone?: string            // Teléfono de contacto en destino (autollenado del cliente, editable)
   receivedBy?: string       // Persona que recibe en destino
   items: RemisionItem[]     // Partidas de material que salen

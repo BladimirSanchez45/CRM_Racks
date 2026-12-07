@@ -436,10 +436,20 @@ function mapRemision(r: any): Remision {
     ...(r.phone ? { phone: r.phone } : {}),
     ...(r.received_by ? { receivedBy: r.received_by } : {}),
     ...(r.file_path ? { filePath: r.file_path } : {}),
+    ...(r.address && typeof r.address === 'object' ? { address: r.address } : {}),
+    ...(r.delivery_type ? { deliveryType: r.delivery_type } : {}),
+    ...(r.origin ? { origin: r.origin } : {}),
+    ...(r.division ? { division: r.division } : {}),
   }
 }
 function remisionRow(r: Remision): Record<string, unknown> {
   return {
+    // Solo se manda cuando viene definido: así una remisión sin domicilio detallado se
+    // guarda aunque la columna (step49) todavía no exista en la base.
+    ...(r.address !== undefined ? { address: r.address } : {}),
+    ...(r.deliveryType ? { delivery_type: r.deliveryType } : {}),
+    ...(r.origin ? { origin: r.origin } : {}),
+    ...(r.division ? { division: r.division } : {}),
     id: r.id, number: r.number, project_id: r.projectId, date: orNull(r.date),
     carrier_id: r.carrierId ?? null, destination: r.destination, phone: orNull(r.phone), received_by: orNull(r.receivedBy),
     items: r.items ?? [], status: r.status, notes: r.notes, file: r.file, file_path: r.filePath ?? null,
