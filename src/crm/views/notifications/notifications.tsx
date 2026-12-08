@@ -30,6 +30,8 @@ const KIND_ICON: Record<NotificationKind, IconName> = {
   warehouse_done: 'pkg',
   vacation_requested: 'sun',
   vacation_decided: 'sun',
+  oc_auth_requested: 'orders',
+  oc_authorized: 'check',
 }
 
 /** Fecha relativa amigable ("hace 5 min"). */
@@ -45,7 +47,7 @@ function timeAgo(iso: string): string {
   return new Date(iso).toLocaleDateString('es-MX')
 }
 
-export function NotificationsBell({ onOpenProject, onOpenInternalPayment, onOpenMovements, onOpenClients, onOpenVacaciones }: { onOpenProject: (p: Project) => void; onOpenInternalPayment?: (id: string) => void; onOpenMovements?: (id: string | null) => void; onOpenClients?: () => void; onOpenVacaciones?: () => void }) {
+export function NotificationsBell({ onOpenProject, onOpenInternalPayment, onOpenMovements, onOpenClients, onOpenVacaciones, onOpenOrders }: { onOpenProject: (p: Project) => void; onOpenInternalPayment?: (id: string) => void; onOpenMovements?: (id: string | null) => void; onOpenClients?: () => void; onOpenVacaciones?: () => void; onOpenOrders?: (auth: boolean) => void }) {
   const { state, dispatch } = useStore()
   const me = state.currentUser
   const [open, setOpen] = React.useState(false)
@@ -105,6 +107,8 @@ export function NotificationsBell({ onOpenProject, onOpenInternalPayment, onOpen
   const isClient = detail?.kind === 'client_pending'
   // Vacaciones (solicitud o decisión): lleva a la vista de Vacaciones.
   const isVac = detail?.kind === 'vacation_requested' || detail?.kind === 'vacation_decided'
+  // Autorización de OC: la solicitud lleva a la bandeja "Autorizar OC"; la decisión, a Órdenes de compra.
+  const isOc = detail?.kind === 'oc_auth_requested' || detail?.kind === 'oc_authorized'
   // Cambio de etapa del proyecto (avisa a su vendedor).
   const isStage = detail?.kind === 'project_stage_moved'
 
@@ -180,7 +184,12 @@ export function NotificationsBell({ onOpenProject, onOpenInternalPayment, onOpen
                 <Icon name="sun" size={15} /> Ver vacaciones
               </button>
             )}
-            {!isIP && !isMov && !isVac && project && (
+            {isOc && onOpenOrders && (
+              <button className="btn btn-primary" onClick={() => { onOpenOrders(detail.kind === 'oc_auth_requested'); setDetail(null) }}>
+                <Icon name="orders" size={15} /> {detail.kind === 'oc_auth_requested' ? 'Ir a autorizar' : 'Ver órdenes de compra'}
+              </button>
+            )}
+            {!isIP && !isMov && !isVac && !isOc && project && (
               <button className="btn btn-primary" onClick={() => { onOpenProject(project); setDetail(null) }}>
                 <Icon name="kanban" size={15} /> Ver proyecto
               </button>
@@ -189,7 +198,7 @@ export function NotificationsBell({ onOpenProject, onOpenInternalPayment, onOpen
           <p className="text-[13px] text-tx-1 mb-3.5">{detail.body}</p>
           {detail.actorName && (
             <div className="flex items-center gap-2 mb-3.5 text-[12.5px]">
-              <Avatar name={detail.actorName} size={26} /> <span>{isIP ? 'Por' : isClient ? 'Propuesto por' : isStage ? 'Movido por' : 'Asignado por'} <b>{detail.actorName}</b></span>
+              <Avatar name={detail.actorName} size={26} /> <span>{isIP || isOc ? 'Por' : isClient ? 'Propuesto por' : isStage ? 'Movido por' : 'Asignado por'} <b>{detail.actorName}</b></span>
             </div>
           )}
           {isIP ? (
@@ -212,6 +221,8 @@ export function NotificationsBell({ onOpenProject, onOpenInternalPayment, onOpen
               <div className="spread"><span className="text-tx-2">Sistema</span><span>{project.sistemaVendido || '—'}</span></div>
               <div className="spread"><span className="text-tx-2">Venta (c/IVA)</span><span className="font-semibold">{fmtMoney(sel.projectTotalConIva(project))}</span></div>
             </div>
+          ) : isOc ? (
+            <div className="meta">{detail.kind === 'oc_auth_requested' ? <>Ve a <b>Autorizar OC</b> para revisarla, modificarla si hace falta y autorizarla.</> : <>Ve a <b>Órdenes de Compra</b> para ver la orden ya autorizada.</>}</div>
           ) : isClient ? (
             <div className="meta">Ve a <b>Clientes</b> para aprobar o rechazar el cliente propuesto.</div>
           ) : isVac ? (

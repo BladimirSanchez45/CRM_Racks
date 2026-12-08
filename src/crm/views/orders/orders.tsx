@@ -6,13 +6,13 @@
 import * as React from 'react'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
-import { useStore, sel, fmtMoney, fmtMoney2, fmtDate, fmtDateShort, daysBetween, MESES, uid, TODAY_ISO } from '../../core/data'
+import { useStore, sel, fmtMoney, fmtMoney2, fmtDate, fmtDateShort, daysBetween, MESES, uid, TODAY_ISO, canAuthorizeOC, ocPendingAuth, ocAuthAfterSave } from '../../core/data'
 import { uploadDoc } from '../../core/api'
-import { Modal, Field, Input, Select, FileField, MoneyInput, MoneyCellInput, OCStatus, PaymentBadge, StageBadge, Empty, KPI, Seg, DocChip, useUnsavedGuard, useFitTableHeight } from '../../core/ui'
+import { Modal, Field, Input, Select, FileField, MoneyInput, MoneyCellInput, OCStatus, PaymentBadge, StageBadge, Badge, Empty, KPI, Seg, DocChip, useUnsavedGuard, useFitTableHeight } from '../../core/ui'
 import { Icon } from '../../core/icons'
 import { CobroForm } from '../projects/project_views'
 import { importMaterialsFromExcel } from '../../core/excel'
-import type { AppState, OcItem, Order, OrderInput, Payment, PaymentInput, PaymentStatus, Project } from '../../core/types'
+import type { Action, AppState, OcItem, Order, OrderInput, Payment, PaymentInput, PaymentStatus, Project } from '../../core/types'
 
 const PAY_STATES: PaymentStatus[] = ['Pagado', 'Programado', 'Cancelado']
 const OC_STATES = ['Pendiente', 'Parcial', 'Liquidada', 'Vencida', 'Cancelada'] as const
@@ -103,6 +103,15 @@ export async function buildOcPdf(state: AppState, o: Order, items: OcItem[]): Pr
   doc.text(o.number, W - M - 32, y + 17)
   y += 36
 
+  // OC aún SIN autorizar: franja de aviso para que no se envíe al proveedor así.
+  // Al autorizarla el PDF se regenera sin la franja y con el nombre de quien autorizó.
+  if (ocPendingAuth(o)) {
+    doc.setDrawColor(...RED); doc.setLineWidth(0.6); doc.rect(M, y - 3, W - 2 * M, 9)
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...RED)
+    doc.text('PENDIENTE DE AUTORIZACION — NO VALIDA PARA EL PROVEEDOR', W / 2, y + 3, { align: 'center' })
+    y += 11
+  }
+
   const bar = (label: string) => {
     doc.setFillColor(...RED); doc.rect(M, y, W - 2 * M, 6, 'F')
     doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
@@ -186,11 +195,53 @@ export async function buildOcPdf(state: AppState, o: Order, items: OcItem[]): Pr
   doc.setDrawColor(...BLUE); doc.setLineWidth(0.5)
   const sigW = 60
   doc.line(M + 14, fy, M + 14 + sigW, fy); doc.line(W - M - 14 - sigW, fy, W - M - 14, fy)
+  // Autorizada en el sistema: nombre y fecha de quien la liberó, sobre la línea de firma.
+  if (o.authStatus === 'autorizada' && o.authBy) {
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(30)
+    doc.text(`${o.authBy}${o.authAt ? ' · ' + fmtDate(o.authAt.slice(0, 10)) : ''}`, M + 14 + sigW / 2, fy - 1.5, { align: 'center' })
+  }
   doc.setFont('helvetica', 'bolditalic'); doc.setFontSize(8.5); doc.setTextColor(...BLUE)
   doc.text('AUTORIZA', M + 14 + sigW / 2, fy + 4, { align: 'center' })
   doc.text('PROVEEDOR', W - M - 14 - sigW / 2, fy + 4, { align: 'center' })
 
   return doc.output('blob')
+}
+
+/** Proyecto con el PDF de la OC puesto en su documento "Orden de compra". El proyecto
+ *  guarda VARIAS (una por OC): se hace upsert por nombre de archivo (OC_<folio>.pdf), así
+ *  no se sobrescriben entre proveedores. */
+const projectWithOcDoc = (proj: Project, fileName: string, path: string): Project => {
+  const lista = proj.docs.ordenCompra || []
+  const idx = lista.findIndex(d => d.name === fileName)
+  const nuevaLista = idx >= 0
+    ? lista.map((d, i) => i === idx ? { name: fileName, ok: true, path } : d)
+    : [...lista, { name: fileName, ok: true, path }]
+  return { ...proj, docs: { ...proj.docs, ordenCompra: nuevaLista } }
+}
+
+/** Badge "Por autorizar" de una OC pendiente (nada si ya está autorizada). */
+export function OcAuthBadge({ order }: { order: Order }) {
+  return ocPendingAuth(order) ? <Badge color="var(--warn)">Por autorizar</Badge> : null
+}
+
+/* ---- AUTORIZA una OC pendiente: regenera el PDF ya SIN la franja de "pendiente" (con el
+   nombre de quien autoriza), lo sube, lo deja en la OC y en el proyecto, y libera la OC
+   (entra a almacén si aplica y se avisa a quien la pidió). Si el PDF falla, la OC se
+   autoriza de todos modos y se avisa: el documento se regenera al volver a guardarla. ---- */
+export async function authorizeOrder(state: AppState, dispatch: (a: Action) => void, o: Order) {
+  if (!canAuthorizeOC(state.currentUser) || !ocPendingAuth(o)) return
+  try {
+    const ok: Order = { ...o, authStatus: 'autorizada', authBy: state.currentUser?.name ?? '', authAt: new Date().toISOString() }
+    const blob = await buildOcPdf(state, ok, o.items || [])
+    const fileName = `OC_${o.number}.pdf`
+    const path = await uploadDoc(new File([blob], fileName, { type: 'application/pdf' }), `orders/${o.number || o.id}`)
+    dispatch({ type: 'AUTHORIZE_ORDER', id: o.id, file: fileName, filePath: path })
+    const proj = o.projectId ? state.projects.find(p => p.id === o.projectId) : undefined
+    if (proj) dispatch({ type: 'SAVE_PROJECT', project: projectWithOcDoc(proj, fileName, path) })
+  } catch (e) {
+    dispatch({ type: 'AUTHORIZE_ORDER', id: o.id })
+    alert('La OC quedó autorizada, pero no se pudo regenerar su PDF: ' + (e instanceof Error ? e.message : 'error desconocido') + '. Ábrela y guárdala de nuevo para actualizar el documento.')
+  }
 }
 
 /* ---- Genera el PDF de la OC y lo abre en una pestaña (no lo sube). ---- */
@@ -370,18 +421,33 @@ export function OrderDetail({ order, onClose, onEdit }: { order: Order; onClose:
   const eta = o.deliveryDate ? daysBetween(o.deliveryDate) : null
   const items = o.items || []
   const [abono, setAbono] = React.useState<Payment | {} | null>(null)
+  const pendiente = ocPendingAuth(o)
+  const puedeAutorizar = canAuthorizeOC(state.currentUser)
+  const [autorizando, setAutorizando] = React.useState(false)
+  const autorizar = async () => {
+    setAutorizando(true)
+    try { await authorizeOrder(state, dispatch, o) } finally { setAutorizando(false) }
+  }
 
   return (
     <Modal width={780} onClose={onClose}
-      title={<span className="flex items-center gap-3">{o.number} <OCStatus status={sel.ocStatus(state, o)} /></span>}
+      title={<span className="flex items-center gap-3">{o.number} <OCStatus status={sel.ocStatus(state, o)} /> <OcAuthBadge order={o} /></span>}
       sub={`${supplier ? supplier.name : '—'} · ${ocDesc(state, o)}`}
       footer={<>
         {!readOnly && <button className="btn btn-ghost" onClick={onEdit}><Icon name="edit" size={15} /> Editar OC</button>}
         <button className="btn btn-ghost" onClick={() => printOC(state, o, items)}><Icon name="download" size={14} /> PDF</button>
         {!readOnly && <button className="btn btn-danger" onClick={() => { dispatch({ type: 'DELETE_ORDER', id: o.id }); onClose() }}><Icon name="trash" size={14} /></button>}
         <div className="flex-1"></div>
-        {!readOnly && <button className="btn btn-primary" onClick={() => setAbono({})}><Icon name="plus" size={15} /> Agregar abono</button>}
+        {pendiente && puedeAutorizar && <button className="btn btn-primary" disabled={autorizando} onClick={autorizar}><Icon name="check" size={15} /> {autorizando ? 'Autorizando…' : 'Autorizar OC'}</button>}
+        {!readOnly && !pendiente && <button className="btn btn-primary" onClick={() => setAbono({})}><Icon name="plus" size={15} /> Agregar abono</button>}
       </>}>
+
+      {pendiente && (
+        <div className="flex items-start gap-2.5 mb-4 p-3 rounded-[8px] border text-[12.5px]" style={{ borderColor: 'var(--warn)', background: 'color-mix(in srgb, var(--warn) 10%, transparent)' }}>
+          <Icon name="alert" size={17} className="mt-0.5 flex-none" style={{ color: 'var(--warn)' }} />
+          <div><strong style={{ color: 'var(--warn)' }}>Pendiente de autorización.</strong> Hasta que se autorice no entra a almacén, no admite abonos y su PDF sale marcado como no válido para el proveedor.</div>
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-3.5 mb-5">
         <div className="bg-bg-1 border border-line rounded-[8px] p-3.5"><div className="label-k">Monto total</div><div className="font-display font-extrabold text-[22px] mt-1">{fmtMoney(o.amount)}</div></div>
@@ -401,6 +467,7 @@ export function OrderDetail({ order, onClose, onEdit }: { order: Order; onClose:
         <div className="flex justify-between border-b border-line-soft py-[7px]"><span className="label-k">Condiciones</span><span className="text-right">{o.conditions}</span></div>
         <div className="flex justify-between border-b border-line-soft py-[7px]"><span className="label-k">Responsable</span><span>{o.responsible || '—'}</span></div>
         <div className="flex justify-between border-b border-line-soft py-[7px]"><span className="label-k">Próximo pago</span><span>{next ? <>{fmtDate(next)} {days != null && <span className="mono text-[11px]" style={{ color: days < 0 ? 'var(--danger)' : days < 7 ? 'var(--warn)' : 'var(--tx-2)' }}>({days < 0 ? `${-days}d vencido` : days + 'd'})</span>}</> : '—'}</span></div>
+        <div className="flex justify-between border-b border-line-soft py-[7px]"><span className="label-k">Autorización</span><span>{pendiente ? <span style={{ color: 'var(--warn)' }}>Pendiente</span> : o.authBy ? `${o.authBy}${o.authAt ? ' · ' + fmtDate(o.authAt.slice(0, 10)) : ''}` : 'Autorizada'}</span></div>
         <div className="flex justify-between items-center border-b border-line-soft py-[7px]"><span className="label-k">OC firmada</span><span>{o.filePath ? <DocChip doc={{ name: o.file || 'OC firmada', ok: true, path: o.filePath }} label="OC firmada" /> : (o.file || '—')}</span></div>
       </div>
 
@@ -558,22 +625,14 @@ export function OrderForm({ order, onClose }: { order?: Partial<Order>; onClose:
   // Devuelve el blob y los datos del archivo para previsualizar/registrar.
   const buildStoreOc = async () => {
     const ord = { ...o, amount: hasItems ? total : (+o.amount || 0), items: o.items.length ? o.items : undefined } as Order
-    const blob = await buildOcPdf(state, ord, o.items)
+    // El PDF sale con la autorización con la que QUEDARÁ la OC al guardarla (franja de
+    // "pendiente" o nombre de quien autorizó); el estado real lo fija SAVE_ORDER.
+    const blob = await buildOcPdf(state, { ...ord, ...ocAuthAfterSave(state, ord) }, o.items)
     const fileName = `OC_${o.number}.pdf`
     const path = await uploadDoc(new File([blob], fileName, { type: 'application/pdf' }), `orders/${o.number || order?.id || 'nuevas'}`)
     dispatch({ type: 'SAVE_ORDER', order: { ...ord, file: fileName, filePath: path } })
     const proj = o.projectId ? state.projects.find(p => p.id === o.projectId) : undefined
-    if (proj) {
-      // El proyecto guarda VARIAS órdenes de compra (una por OC). Se hace upsert por
-      // nombre de archivo (OC_<folio>.pdf): si esta OC ya estaba, se actualiza su espacio;
-      // si no, se agrega al siguiente. Así no se sobrescriben entre proveedores.
-      const lista = proj.docs.ordenCompra || []
-      const idx = lista.findIndex(d => d.name === fileName)
-      const nuevaLista = idx >= 0
-        ? lista.map((d, i) => i === idx ? { name: fileName, ok: true, path } : d)
-        : [...lista, { name: fileName, ok: true, path }]
-      dispatch({ type: 'SAVE_PROJECT', project: { ...proj, docs: { ...proj.docs, ordenCompra: nuevaLista } } })
-    }
+    if (proj) dispatch({ type: 'SAVE_PROJECT', project: projectWithOcDoc(proj, fileName, path) })
     return { blob, fileName, path }
   }
   // Guardar OC: SIEMPRE (re)genera el PDF y lo guarda en la OC y en el proyecto, de
@@ -631,6 +690,21 @@ export function OrderForm({ order, onClose }: { order?: Partial<Order>; onClose:
           <button type="button" className="btn btn-primary btn-sm flex-none" onClick={() => setShowCobro(true)}><Icon name="plus" size={13} /> Registrar anticipo</button>
         </div>
       )}
+      {(() => {
+        // Qué pasará con la autorización al guardar (solo informativo).
+        const monto = hasItems ? total : (+o.amount || 0)
+        const despues = ocAuthAfterSave(state, { id: editing ? o.id : undefined, amount: monto, supplierId: o.supplierId })
+        const antes = editing ? state.orders.find(x => x.id === o.id) : undefined
+        if (despues.authStatus !== 'pendiente' || canAuthorizeOC(state.currentUser)) return null
+        return (
+          <div className="flex items-start gap-2.5 mb-4 p-3 rounded-[8px] border border-line bg-bg-1 text-[12px] text-tx-2">
+            <Icon name="alert" size={16} className="mt-0.5 flex-none" style={{ color: 'var(--warn)' }} />
+            <div>{antes && !ocPendingAuth(antes)
+              ? <>Cambiaste el <strong>monto o el proveedor</strong> de una OC ya autorizada: al guardar <strong>volverá a quedar pendiente de autorización</strong>.</>
+              : <>Esta OC queda <strong>pendiente de autorización</strong>: no entra a almacén, no admite abonos y su PDF sale marcado hasta que la autoricen.</>}</div>
+          </div>
+        )
+      })()}
       <div className="grid grid-cols-2 gap-3.5">
         {/* Folio EDITABLE por proveedor: se autosugiere el siguiente (continúa la
             secuencia del proveedor: JZ-2239, MG-00179…) pero se puede escribir a mano. */}
@@ -1034,7 +1108,7 @@ export function OrdersPage() {
                         <td className="num text-tx-2 text-[12px]">{(pct * 100).toFixed(0)}%</td>
                         <td className="num text-tx-1 text-[12px]">{o.deliveryDate ? fmtDateShort(o.deliveryDate) : '—'}</td>
                         <td className="num text-[12px]" style={{ color: eta == null ? 'var(--tx-3)' : eta <= 3 ? 'var(--danger)' : eta <= 10 ? 'var(--warn)' : 'var(--ok)' }}>{eta == null ? '—' : eta < 0 ? `${-eta}d` : eta + 'd'}</td>
-                        <td><OCStatus status={sel.ocStatus(state, o)} /></td>
+                        <td className="whitespace-nowrap"><OCStatus status={sel.ocStatus(state, o)} /> <OcAuthBadge order={o} /></td>
                         <td className="text-tx-2 text-[12px]">{o.responsible}</td>
                       </tr>
                     )

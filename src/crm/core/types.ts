@@ -159,6 +159,13 @@ export interface Order {
   /** Consumo de inventario resuelto A MANO (fuera del sistema): deja de aparecer
    *  como pendiente en Inventario → Consumo por OC. No toca el kardex. */
   consumoManual?: boolean
+  /** Autorización de la OC (step50). Toda OC nueva nace 'pendiente' y la libera el
+   *  autorizador (vista "Autorizar OC"). Sin valor = autorizada (OC anteriores al paso 50).
+   *  Mientras está pendiente no entra a almacén, no admite abonos y su PDF sale marcado. */
+  authStatus?: 'pendiente' | 'autorizada'
+  authBy?: string           // nombre de quien autorizó
+  authAt?: string           // ISO de la autorización
+  authRequestedBy?: string  // id del usuario que la mandó a autorizar (se le avisa al autorizarla)
 }
 
 /** Estado de un cobro al cliente. */
@@ -484,6 +491,8 @@ export type NotificationKind =
   | 'warehouse_done'             // almacén dejó LISTA una OC (preparada, espera salir) → se avisa a logística y al vendedor
   | 'vacation_requested'         // alguien solicitó vacaciones → se avisa a admin/superadmin/dirección
   | 'vacation_decided'           // se aprobó/rechazó la solicitud → se avisa al solicitante
+  | 'oc_auth_requested'          // se creó/modificó una OC → se avisa al autorizador de OC
+  | 'oc_authorized'              // se autorizó la OC → se avisa a quien la mandó a autorizar
 
 /** Notificación dirigida a un usuario concreto (a diferencia del feed de
  *  actividad, que es global). Se entrega por id de usuario destinatario. */
@@ -1027,6 +1036,9 @@ export type Action =
   | { type: 'SET_ORDER_ENTREGA'; id: string; deliveryDate?: string; deliveryNotes?: string }
   /** Marca/desmarca el consumo de inventario de la OC como resuelto a mano. */
   | { type: 'SET_ORDER_CONSUMO_MANUAL'; id: string; manual: boolean }
+  /** Autoriza una OC pendiente (solo el autorizador). `file`/`filePath` = PDF regenerado
+   *  ya sin la marca de "pendiente", si se pudo generar. */
+  | { type: 'AUTHORIZE_ORDER'; id: string; file?: string; filePath?: string }
   | { type: 'DELETE_ORDER'; id: string }
   | { type: 'SAVE_PAYMENT'; payment: PaymentInput }
   | { type: 'DELETE_PAYMENT'; id: string }

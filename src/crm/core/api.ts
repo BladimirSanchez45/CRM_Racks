@@ -335,6 +335,10 @@ function mapOrder(r: any): Order {
     ...(Array.isArray(r.items) && r.items.length ? { items: r.items } : {}),
     ...(r.cancelled ? { cancelled: true } : {}),
     ...(r.consumo_manual ? { consumoManual: true } : {}),
+    ...(r.auth_status ? { authStatus: r.auth_status } : {}),
+    ...(r.auth_by ? { authBy: r.auth_by } : {}),
+    ...(r.auth_at ? { authAt: r.auth_at } : {}),
+    ...(r.auth_requested_by ? { authRequestedBy: r.auth_requested_by } : {}),
   }
 }
 function orderRow(o: Order): Record<string, unknown> {
@@ -346,6 +350,11 @@ function orderRow(o: Order): Record<string, unknown> {
     // Solo se manda cuando el campo viene definido: así una OC normal se guarda aunque la
     // columna (step36) todavía no exista en la base; marcar/desmarcar sí la requiere.
     ...(o.consumoManual !== undefined ? { consumo_manual: !!o.consumoManual } : {}),
+    // Autorización (step50): igual, solo cuando la OC ya trae estado de autorización.
+    ...(o.authStatus !== undefined ? {
+      auth_status: o.authStatus, auth_by: o.authBy ?? null, auth_at: o.authAt ?? null,
+      auth_requested_by: o.authRequestedBy ?? null,
+    } : {}),
   }
 }
 export async function fetchOrders(): Promise<Order[]> {

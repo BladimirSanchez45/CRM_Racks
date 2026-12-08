@@ -112,6 +112,38 @@ export const canExportUtilidad = (u?: { role?: Role; email?: string } | null) =>
  *  utilidad): solo admin/superadmin. Los autorizados por correo ven la utilidad como
  *  total, sin el desglose de costos. */
 export const canExportCostos = (u?: { role?: Role } | null) => !!u && isAdminRole(u.role)
+/** Quién AUTORIZA las órdenes de compra (vista "Autorizar OC"): las personas de esta
+ *  lista (por correo) y el superadmin como respaldo. Toda OC que cree o modifique
+ *  (monto/proveedor) alguien más queda pendiente hasta que uno de ellos la libere. */
+export const OC_AUTHORIZER_EMAILS = ['jcastaneda@ccracksmexico.com']
+export const canAuthorizeOC = (u?: { role?: Role | null; email?: string } | null) =>
+  !!u && (isSuperadmin(u.role) || (!!u.email && OC_AUTHORIZER_EMAILS.includes(u.email.toLowerCase())))
+/** ¿La OC está esperando autorización? */
+export const ocPendingAuth = (o?: Pick<Order, 'authStatus'> | null) => o?.authStatus === 'pendiente'
+type OcAuthFields = Pick<Order, 'authStatus' | 'authBy' | 'authAt' | 'authRequestedBy'>
+/** Estado de autorización con el que QUEDA una OC al guardarla (lo usan SAVE_ORDER y el
+ *  PDF, para que el documento salga con la marca correcta):
+ *   · OC nueva → pendiente (autorizada de una vez si la crea el propio autorizador);
+ *   · OC pendiente → sigue pendiente (solo la libera AUTHORIZE_ORDER);
+ *   · OC autorizada a la que alguien más le cambia MONTO o PROVEEDOR → vuelve a pendiente;
+ *   · cualquier otro cambio conserva lo que tenía. */
+export function ocAuthAfterSave(state: AppState, incoming: { id?: string; amount: number; supplierId: string }): OcAuthFields {
+  const me = state.currentUser
+  const prev = incoming.id ? state.orders.find(o => o.id === incoming.id) : undefined
+  const pending = (): OcAuthFields => ({ authStatus: 'pendiente', ...(me?.id ? { authRequestedBy: me.id } : {}) })
+  if (!prev) {
+    return canAuthorizeOC(me) ? { authStatus: 'autorizada', authBy: me?.name ?? '', authAt: nowISO() } : pending()
+  }
+  const keep: OcAuthFields = {
+    ...(prev.authStatus ? { authStatus: prev.authStatus } : {}),
+    ...(prev.authBy ? { authBy: prev.authBy } : {}),
+    ...(prev.authAt ? { authAt: prev.authAt } : {}),
+    ...(prev.authRequestedBy ? { authRequestedBy: prev.authRequestedBy } : {}),
+  }
+  if (ocPendingAuth(prev)) return keep
+  const changed = Math.abs((prev.amount || 0) - (incoming.amount || 0)) > 0.005 || prev.supplierId !== incoming.supplierId
+  return changed && !canAuthorizeOC(me) ? pending() : keep
+}
 /** Rol Ingeniería: por ahora SOLO ve proyectos (solo lectura). Se ampliará después. */
 export const isIngenieria = (role?: Role | null) => role === 'ingenieria'
 /** Rol Marketing: por ahora SOLO ve el módulo de Estadísticas por origen (solo lectura). */
@@ -771,6 +803,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     persist(thunks)
   }, [persist, notify, notifySellerStage])
 
+  // Encola una OC en ALMACÉN (una sola vez) y avisa a los usuarios con ese rol. Solo aplica
+  // a proveedores marcados "sus OC las trabaja almacén" y a OC YA AUTORIZADAS: una OC
+  // pendiente de autorización entra a la cola hasta que se libera (AUTHORIZE_ORDER).
+  const queueOrderInWarehouse = React.useCallback((s: AppState, full: Order, thunks: (() => Promise<void>)[]) => {
+    if (ocPendingAuth(full)) return
+    if (!sel.supplier(s, full.supplierId)?.interno || s.warehouse.some(w => w.orderId === full.id)) return
+    const proj = full.projectId ? s.projects.find(p => p.id === full.projectId) : undefined
+    const item: WarehouseItem = {
+      id: uid('wh'), orderId: full.id, position: nextWhPosition(s),
+      status: 'pendiente', enteredAt: nowISO(),
+    }
+    rawDispatch({ type: 'UPSERT_WAREHOUSE_ITEM', item })
+    thunks.push(() => saveWarehouseItem(item))
+    const alm = s.users.filter(u => u.role === 'almacen' && u.active && u.id !== s.currentUser?.id)
+    const prov = sel.supplier(s, full.supplierId)?.name
+    notify(alm, {
+      kind: 'warehouse_queued',
+      title: `Nueva OC en la cola: ${full.number}`,
+      body: `${prov ? `${prov} · ` : ''}${proj ? `${proj.code} · ${sel.clientName(s, proj.client)}` : 'Sin proyecto'}. Clasifícala y ponla en su prioridad.`,
+      ...(proj ? { projectId: proj.id } : {}),
+      ...(s.currentUser?.name ? { actorName: s.currentUser.name } : {}),
+    })
+  }, [notify])
+
   // dispatch PÚBLICO: aplica el cambio localmente (optimista) y lo persiste.
   const dispatch = React.useCallback((action: Action) => {
     const s = stateRef.current
@@ -968,8 +1024,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       case 'SAVE_ORDER': {
         // La bandera de consumo a mano no la edita el formulario de la OC: se conserva la que ya tenía.
         const prevOrder = action.order.id ? s.orders.find(o => o.id === action.order.id) : undefined
+        // La autorización NUNCA la decide el formulario: se calcula aquí (ocAuthAfterSave).
+        const incoming = { ...(action.order as Order) }
+        delete incoming.authStatus; delete incoming.authBy; delete incoming.authAt; delete incoming.authRequestedBy
         const full: Order = {
-          ...(action.order as Order), id: action.order.id ?? uid('oc'),
+          ...incoming, id: action.order.id ?? uid('oc'),
+          ...ocAuthAfterSave(s, action.order),
           ...((action.order.consumoManual ?? prevOrder?.consumoManual) ? { consumoManual: true } : {}),
           // El comentario de entrega tampoco lo edita el formulario (vista "Fechas de entrega"):
           // se conserva en pantalla; en la base no se toca porque no va en el upsert.
@@ -990,27 +1050,49 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           rawDispatch({ type: 'UPSERT_PROJECT', project: withSupplier })
           thunks.push(() => saveProject(withSupplier))
         }
-        // Cada OC nueva entra a la COLA DE ALMACÉN (sin talla): la unidad de trabajo
-        // de almacén es la orden de compra, así que un proyecto con varias OC genera
-        // varios renglones. Se avisa a los usuarios con rol Almacén.
-        // OJO: solo si el PROVEEDOR está marcado como "sus OC las trabaja almacén"
-        // (Proveedores → editar). Hay proveedores con los que sí se trabaja pero cuyo
-        // material no pasa por almacén: esos no encolan nada.
-        if (sel.supplier(s, full.supplierId)?.interno && !s.warehouse.some(w => w.orderId === full.id)) {
-          const item: WarehouseItem = {
-            id: uid('wh'), orderId: full.id, position: nextWhPosition(s),
-            status: 'pendiente', enteredAt: nowISO(),
-          }
-          rawDispatch({ type: 'UPSERT_WAREHOUSE_ITEM', item })
-          thunks.push(() => saveWarehouseItem(item))
-          const alm = s.users.filter(u => u.role === 'almacen' && u.active && u.id !== s.currentUser?.id)
+        // Cada OC entra a la COLA DE ALMACÉN (sin talla): la unidad de trabajo de almacén
+        // es la orden de compra, así que un proyecto con varias OC genera varios renglones.
+        // Solo proveedores "internos" y solo OC ya autorizadas (ver queueOrderInWarehouse).
+        queueOrderInWarehouse(s, full, thunks)
+        // Quedó PENDIENTE en este guardado (OC nueva, o autorizada a la que le cambiaron
+        // monto/proveedor) → se avisa a quien autoriza. Guardados posteriores no repiten.
+        if (ocPendingAuth(full) && !ocPendingAuth(prevOrder)) {
+          const autorizan = s.users.filter(u => u.active && u.id !== s.currentUser?.id && canAuthorizeOC(u) && !isSuperadmin(u.role))
           const prov = sel.supplier(s, full.supplierId)?.name
-          notify(alm, {
-            kind: 'warehouse_queued',
-            title: `Nueva OC en la cola: ${full.number}`,
-            body: `${prov ? `${prov} · ` : ''}${proj ? `${proj.code} · ${sel.clientName(s, proj.client)}` : 'Sin proyecto'}. Clasifícala y ponla en su prioridad.`,
+          notify(autorizan, {
+            kind: 'oc_auth_requested',
+            title: `OC por autorizar: ${full.number}`,
+            body: `${prov ? `${prov} · ` : ''}${fmtMoney(full.amount)}${proj ? ` · ${proj.code}` : ''}.${prevOrder ? ' Se modificó el monto o el proveedor de una OC ya autorizada.' : ''} Revísala y autorízala.`,
             ...(proj ? { projectId: proj.id } : {}),
             ...(s.currentUser?.name ? { actorName: s.currentUser.name } : {}),
+          })
+        }
+        persist(thunks); return
+      }
+      case 'AUTHORIZE_ORDER': {
+        if (!canAuthorizeOC(s.currentUser)) return
+        const o = s.orders.find(x => x.id === action.id)
+        if (!o || !ocPendingAuth(o)) return
+        const full: Order = {
+          ...o, authStatus: 'autorizada', authBy: whoName(s), authAt: nowISO(),
+          ...(action.filePath ? { file: action.file || o.file, filePath: action.filePath } : {}),
+        }
+        rawDispatch({ type: 'UPSERT_ORDER', order: full })
+        const thunks: (() => Promise<void>)[] = [() => saveOrder(full)]
+        // Ya liberada: ahora sí entra a la cola de almacén (si su proveedor aplica).
+        queueOrderInWarehouse(s, full, thunks)
+        const proj = full.projectId ? s.projects.find(p => p.id === full.projectId) : undefined
+        const activity: Activity = { id: uid('a'), t: nowISO(), icon: 'check', who: whoName(s), txt: `autorizó la orden de compra${proj ? ` (${proj.code})` : ''}`, tgt: full.number, kind: 'done' }
+        rawDispatch({ type: 'PUSH_ACTIVITY', activity })
+        thunks.push(() => saveActivity(activity))
+        const solicitante = s.users.find(u => u.id === o.authRequestedBy && u.active && u.id !== s.currentUser?.id)
+        if (solicitante) {
+          notify([solicitante], {
+            kind: 'oc_authorized',
+            title: `OC autorizada: ${full.number}`,
+            body: `${whoName(s)} autorizó la orden de compra ${full.number} (${fmtMoney(full.amount)})${proj ? ` de ${proj.code}` : ''}. Ya puedes enviarla al proveedor.`,
+            ...(proj ? { projectId: proj.id } : {}),
+            actorName: whoName(s),
           })
         }
         persist(thunks); return
@@ -1027,6 +1109,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
 
       case 'SAVE_PAYMENT': {
+        // Una OC pendiente de autorización no admite abonos NUEVOS.
+        if (!action.payment.id && ocPendingAuth(s.orders.find(o => o.id === action.payment.orderId))) return
         const full: Payment = { ...(action.payment as Payment), id: action.payment.id ?? uid('pg') }
         rawDispatch({ type: 'UPSERT_PAYMENT', payment: full })
         persist([() => savePayment(full)]); return
@@ -2180,7 +2264,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         persist([() => markAllNotificationsRead()]); return
       }
     }
-  }, [persist, notify, notifySellerStage, notifyFirstCobro])
+  }, [persist, notify, notifySellerStage, notifyFirstCobro, queueOrderInWarehouse])
 
   // Reconciliación: tras cualquier cambio en proyectos / OC / pagos / cobros
   // (incluida la carga inicial), recalcula etapa y finiquito de cada proyecto.

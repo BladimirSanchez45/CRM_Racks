@@ -2,7 +2,7 @@
 //  APP SHELL — sidebar, topbar, routing, tweaks
 // ============================================================
 import * as React from 'react'
-import { StoreProvider, ViewAsRole, useStore, isAdminRole, isSuperadmin, isDireccion, roleLabel } from './core/data'
+import { StoreProvider, ViewAsRole, useStore, isAdminRole, isSuperadmin, isDireccion, roleLabel, canAuthorizeOC, ocPendingAuth } from './core/data'
 import { signOut } from './core/api'
 import { ProjectDetail, ProjectForm } from './views/projects/project_views'
 import { DueSoonModal } from './views/projects/due_soon'
@@ -17,6 +17,7 @@ import { ProspectosPage, PerdidosPage } from './views/prospectos/prospectos'
 import { HistorialPage } from './views/historial/historial'
 import { SuppliersPage } from './views/suppliers/suppliers'
 import { OrdersPage } from './views/orders/orders'
+import { OcAuthPage } from './views/oc_auth/oc_auth'
 import { PaymentsPage } from './views/payments/payments'
 import { CobranzaPage } from './views/cobranza/cobranza'
 import { ClientsPage } from './views/clients/clients'
@@ -41,8 +42,8 @@ import type { Project, Role } from './core/types'
 //import strakkLogoBlanco from '../assets/logos/strakk_logo_blanco.png'
 import cclogo from '../assets/logos/CCLOGO.png'
 
-type Route = 'dashboard' | 'agenda' | 'vacaciones' | 'almacen' | 'inventario' | 'prospectos' | 'perdidos' | 'projects' | 'historial' | 'suppliers' | 'orders' | 'entregas' | 'pedidos' | 'asignacion' | 'remisiones' | 'internal_payments' | 'movements' | 'payments' | 'cobranza' | 'clients' | 'commissions' | 'estadisticas' | 'ventas_stats' | 'campaigns' | 'layouts' | 'admin' | 'settings'
-type CountKey = 'activeProjects' | 'suppliers' | 'orders' | 'payments' | 'clients'
+type Route = 'dashboard' | 'agenda' | 'vacaciones' | 'almacen' | 'inventario' | 'prospectos' | 'perdidos' | 'projects' | 'historial' | 'suppliers' | 'orders' | 'oc_auth' | 'entregas' | 'pedidos' | 'asignacion' | 'remisiones' | 'internal_payments' | 'movements' | 'payments' | 'cobranza' | 'clients' | 'commissions' | 'estadisticas' | 'ventas_stats' | 'campaigns' | 'layouts' | 'admin' | 'settings'
+type CountKey = 'activeProjects' | 'suppliers' | 'orders' | 'payments' | 'clients' | 'ocPending'
 
 // Las vistas se agrupan por ÁREA/función en la barra lateral. Las secciones que
 // queden sin ítems visibles (por el rol) se ocultan solas. `SECTIONS` define el orden.
@@ -71,6 +72,9 @@ const NAV: { id: Route; label: string; icon: IconName; countKey?: CountKey; admi
   { id: 'layouts',     label: 'Conteo de layout', icon: 'ruler',   section: 'Comercial' },
   { id: 'suppliers',   label: 'Proveedores',  icon: 'suppliers',   section: 'Compras' },
   { id: 'orders',      label: 'Órdenes de Compra', icon: 'orders',  section: 'Compras' },
+  // Autorizar OC: bandeja de las OC pendientes. Solo la ve quien autoriza (canAuthorizeOC:
+  // Javier Castañeda por correo y el superadmin); no depende del rol.
+  { id: 'oc_auth',     label: 'Autorizar OC', icon: 'check', countKey: 'ocPending', section: 'Compras' },
   // Fechas de entrega: una fila por OC con su fecha de entrega y comentarios. La ven TODOS
   // los roles (está en cada lista de ROLE_ROUTES). Admin, dirección y David
   // Ríos capturan; ventas consulta SOLO las de sus proyectos; el resto consulta todas.
@@ -148,7 +152,7 @@ const extraRoutes = (u: Who): Route[] =>
 /** Rutas a las que puede entrar el usuario; null = sin restricción (ve todo). */
 const allowedRoutes = (u: Who): Route[] | null => {
   const base = (u?.role && ROLE_ROUTES[u.role]) || null
-  return base ? [...base, ...extraRoutes(u)] : null
+  return base ? [...base, ...extraRoutes(u), ...(canAuthorizeOC(u) ? ['oc_auth' as Route] : [])] : null
 }
 /** Ruta de aterrizaje del rol: el Panel si puede verlo, si no la primera ruta permitida.
  *  Evita que un rol sin acceso al Panel (p. ej. Marketing) caiga en él por defecto. */
@@ -159,7 +163,7 @@ const landingRoute = (u: Who): Route => {
 }
 const TITLES: Record<Route, string> = {
   dashboard: 'Panel general', agenda: 'Agenda', vacaciones: 'Vacaciones', prospectos: 'Prospectos', perdidos: 'Prospectos perdidos', projects: 'Proyectos', historial: 'Historial de proyectos', suppliers: 'Proveedores',
-  orders: 'Órdenes de Compra', entregas: 'Fechas de entrega', pedidos: 'Pedidos de material', almacen: 'Almacén', inventario: 'Inventario', asignacion: 'Asignación de servicios', remisiones: 'Remisiones de salida',
+  orders: 'Órdenes de Compra', oc_auth: 'Autorizar órdenes de compra', entregas: 'Fechas de entrega', pedidos: 'Pedidos de material', almacen: 'Almacén', inventario: 'Inventario', asignacion: 'Asignación de servicios', remisiones: 'Remisiones de salida',
   internal_payments: 'Pagos internos', movements: 'Movimientos', payments: 'Pagos', cobranza: 'Cobranza', clients: 'Clientes', commissions: 'Comisiones',
   estadisticas: 'Estadísticas por origen', ventas_stats: 'Metas de venta', campaigns: 'Campañas',
   layouts: 'Conteo de layout', admin: 'Administración', settings: 'Configuración',
@@ -193,10 +197,12 @@ function Sidebar({ route, setRoute }: { route: Route; setRoute: (r: Route) => vo
     orders: state.orders.length,
     payments: state.payments.length,
     clients: state.clients.length,
+    ocPending: state.orders.filter(o => ocPendingAuth(o) && !o.cancelled).length,
   }
   const allowed = allowedRoutes(me)
   const extra = extraRoutes(me)
   const nav = NAV.filter(n => {
+    if (n.id === 'oc_auth') return canAuthorizeOC(me)   // por persona, no por rol
     if (extra.includes(n.id)) return true   // vista prestada por correo
     if (n.roles) return me?.role ? n.roles.includes(me.role) : false   // whitelist explícita de roles
     if (n.adminOnly) return isAdminRole(me?.role)
@@ -299,6 +305,7 @@ function Shell({ t, setTweak }: { t: Tweaks; setTweak: SetTweak }) {
       case 'historial':   return <HistorialPage />
       case 'suppliers':   return <SuppliersPage />
       case 'orders':      return <OrdersPage />
+      case 'oc_auth':     return canAuthorizeOC(me) ? <OcAuthPage /> : <OrdersPage />
       case 'entregas':    return <EntregasPage />
       case 'pedidos':     return <PedidosPage />
       case 'asignacion':  return <AsignacionPage />
@@ -343,7 +350,7 @@ function Shell({ t, setTweak }: { t: Tweaks; setTweak: SetTweak }) {
           <button className="icon-btn" onClick={() => setTweak('light', !t.light)} title={t.light ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}>
             <Icon name={t.light ? 'sun' : 'moon'} size={17} />
           </button>
-          <NotificationsBell onOpenProject={onOpenProject} onOpenInternalPayment={(id) => { setRoute('internal_payments'); setOpenIPId(id) }} onOpenMovements={(id) => { setRoute('movements'); setOpenMovId(id) }} onOpenClients={() => setRoute('clients')} onOpenVacaciones={() => setRoute('vacaciones')} />
+          <NotificationsBell onOpenProject={onOpenProject} onOpenInternalPayment={(id) => { setRoute('internal_payments'); setOpenIPId(id) }} onOpenMovements={(id) => { setRoute('movements'); setOpenMovId(id) }} onOpenClients={() => setRoute('clients')} onOpenVacaciones={() => setRoute('vacaciones')} onOpenOrders={(auth) => setRoute(auth ? 'oc_auth' : 'orders')} />
         </header>
         {/* Franja roja si alguna tabla llegó incompleta desde Supabase: con datos a medias
             NO se debe pagar ni recalcular nada. Se ve para todos los roles. */}
