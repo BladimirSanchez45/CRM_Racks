@@ -124,7 +124,7 @@ export function NotificationsBell({ onOpenProject, onOpenInternalPayment, onOpen
       </button>
 
       {open && createPortal(
-          <div ref={panelRef} className="fixed w-[340px] card overflow-hidden p-0"
+          <div ref={panelRef} className="notif-panel fixed w-[340px] card overflow-hidden p-0"
             style={{ top: coords.top, right: coords.right, zIndex: 1000, boxShadow: '0 12px 32px rgba(0,0,0,.28)' }}>
             <div className="card-h">
               <Icon name="bell" size={16} className="text-acc" />

@@ -8,6 +8,20 @@ import { STAGES, STAGE_MAP, stageIndex } from './data'
 import { uploadDoc, deleteDoc, signedDocUrl } from './api'
 import type { DocRef, OcStatus, PaymentStatus, PayStatus, StageId } from './types'
 
+/* ---- Teléfono ----
+   Mismo corte que el bloque RESPONSIVE de styles.css (en px: la raíz mide 14px,
+   así que los breakpoints en rem de Tailwind no coinciden con este). */
+export const MOBILE_QUERY = '(max-width: 767px)'
+const subscribeMobile = (cb: () => void) => {
+  const mq = window.matchMedia(MOBILE_QUERY)
+  mq.addEventListener('change', cb)
+  return () => mq.removeEventListener('change', cb)
+}
+/** true cuando la pantalla es de teléfono; se actualiza al girar o redimensionar. */
+export function useIsMobile() {
+  return React.useSyncExternalStore(subscribeMobile, () => window.matchMedia(MOBILE_QUERY).matches)
+}
+
 /* ---- Stage badge (colored, blueprint-y) ---- */
 export function StageBadge({ stage, size = 'md', withNum = false }: { stage: StageId; size?: 'sm' | 'md'; withNum?: boolean }) {
   const s = STAGE_MAP[stage]
@@ -205,7 +219,8 @@ export function FileField({ label, value, path, folder, onChange, accept }: {
 
 /* ---- Form fields ---- */
 export function Field({ label, children, span }: { label?: React.ReactNode; children: React.ReactNode; span?: number }) {
-  return <div className="field" style={span ? { gridColumn: `span ${span}` } : undefined}>{label && <label>{label}</label>}{children}</div>
+  // `field-span`: en teléfono la rejilla baja a una columna y el campo abarca el renglón (styles.css).
+  return <div className={'field' + (span ? ' field-span' : '')} style={span ? { gridColumn: `span ${span}` } : undefined}>{label && <label>{label}</label>}{children}</div>
 }
 export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) { return <input className="input" {...props} /> }
 export function TextArea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) { return <textarea className="textarea" {...props} /> }
@@ -449,7 +464,11 @@ export function useFitTableHeight(min = 260) {
   React.useLayoutEffect(() => {
     const el = ref.current; if (!el) return
     // `min`: por debajo de esto la tabla es inservible; mejor que la página haga un poco de scroll.
-    const recalc = () => setMaxH(Math.max(min, Math.floor(window.innerHeight - el.getBoundingClientRect().top - 24)))
+    // En teléfono no se acota: un scroll dentro de otro estorba al dedo; la tabla crece y
+    // se recorre con el scroll de la página (de lado se desliza dentro de su tarjeta).
+    const recalc = () => setMaxH(window.matchMedia(MOBILE_QUERY).matches
+      ? undefined
+      : Math.max(min, Math.floor(window.innerHeight - el.getBoundingClientRect().top - 24)))
     recalc()
     window.addEventListener('resize', recalc)
     const scroller = el.closest('.content') as HTMLElement | null
@@ -601,7 +620,7 @@ export function TablaCard({ icon, iconClass = 'text-acc', title, sub, t, maxH = 
       </div>
       {t.grande && (
         <Modal width={1500} icon={icon} title={title} sub={sub} onClose={() => t.setGrande(false)}>
-          <div className="-m-6">
+          <div className="modal-bleed">
             <div className="flex items-center justify-end px-4 py-2 border-b border-line bg-bg-1">{botones}</div>
             <div className="overflow-auto" style={{ maxHeight: 'calc(100vh - 250px)' }}>{children}</div>
           </div>

@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { useStore, sel, STAGES, STAGE_MAP, stageIndex, fmtMoney, fmtK, fmtDateShort, daysBetween, docCount, cityAbbr, isDireccion, isIngenieria, isAdminRole, prospectFolio } from '../../core/data'
 import type { AppState } from '../../core/types'
-import { StageBadge, Seg, Empty, Badge, Avatar, Select, useFitTableHeight } from '../../core/ui'
+import { StageBadge, Seg, Empty, Badge, Avatar, Select, useFitTableHeight, useIsMobile } from '../../core/ui'
 import { ProjectDetail, ProjectForm } from './project_views'
 import { Icon } from '../../core/icons'
 import type { Project, StageId } from '../../core/types'
@@ -77,7 +77,7 @@ export function Kanban({ projects, onOpen, canMove = true }: { projects: Project
     // flex-1 + min-h-0: el tablero llena la altura que le da su contenedor (ver
     // ProjectsPage), así su barra de scroll horizontal queda al fondo, siempre
     // visible; cada columna hace su propio scroll vertical.
-    <div className="flex gap-3 overflow-x-auto pb-3 flex-1 min-h-0">
+    <div className="kanban flex gap-3 overflow-x-auto pb-3 flex-1 min-h-0">
       {cols.map(({ stage, items }) => {
         const total = items.reduce((a, p) => a + sel.projectTotalConIva(p), 0)
         const isOver = over === stage.id
@@ -86,7 +86,7 @@ export function Kanban({ projects, onOpen, canMove = true }: { projects: Project
             onDragOver={(e) => { e.preventDefault(); setOver(stage.id) }}
             onDragLeave={(e) => { if (e.currentTarget === e.target) setOver(null) }}
             onDrop={() => drop(stage.id)}
-            className="w-[244px] flex-none flex flex-col min-h-0">
+            className="kan-col w-[244px] flex-none flex flex-col min-h-0">
             {/* column header (fijo: no se desplaza al scrollear la columna) */}
             <div className="bg-bg-1 py-[9px] px-[11px] border border-line shrink-0" style={{ borderTop: `2px solid ${stage.color}` }}>
               <div className="flex items-center gap-[7px]">
@@ -281,7 +281,10 @@ export function ProjectsPage() {
     const ro = new ResizeObserver(recalc); ro.observe(scroller)
     return () => { window.removeEventListener('resize', recalc); ro.disconnect() }
   }, [])
-  const isKanban = view === 'kanban'
+  // En teléfono no se fija la altura: el encabezado y los filtros ya ocupan media
+  // pantalla; el tablero crece y se recorre con el scroll de la página.
+  const isMobile = useIsMobile()
+  const isKanban = view === 'kanban' && !isMobile
 
   return (
     <div ref={rootRef} className={isKanban ? 'flex flex-col min-h-0' : undefined}

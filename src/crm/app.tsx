@@ -10,6 +10,7 @@ import { AgendaPage, AgendaTodayModal, AgendaAlerts } from './views/agenda/agend
 import { WarehousePage } from './views/warehouse/warehouse'
 import { InventoryPage } from './views/inventory/inventory'
 import { Icon, type IconName } from './core/icons'
+import { useIsMobile } from './core/ui'
 import { useTweaks, TweaksPanel, TweakSection, TweakSlider, TweakToggle, TweakRadio, TweakColor } from './core/tweaks-panel'
 import { DashboardPage } from './views/dashboard/dashboard'
 import { ProjectsPage } from './views/projects/projects'
@@ -188,7 +189,7 @@ const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
 type Tweaks = typeof TWEAK_DEFAULTS
 type SetTweak = (keyOrEdits: keyof Tweaks | Partial<Tweaks>, val?: Tweaks[keyof Tweaks]) => void
 
-function Sidebar({ route, setRoute }: { route: Route; setRoute: (r: Route) => void }) {
+function Sidebar({ route, setRoute, dark, onToggleTheme }: { route: Route; setRoute: (r: Route) => void; dark: boolean; onToggleTheme: () => void }) {
   const { state, dispatch } = useStore()
   const me = state.currentUser
   const counts: Record<CountKey, number> = {
@@ -250,6 +251,18 @@ function Sidebar({ route, setRoute }: { route: Route; setRoute: (r: Route) => vo
         )}
       </nav>
       <div className="sidebar-foot">
+        {/* Solo en teléfono: Administración y el tema bajan del topbar al cajón para
+            dejarle espacio al título. */}
+        {isAdminRole(me?.role) && (
+          <div className={'nav-item mobile-only' + (route === 'admin' ? ' active' : '')} onClick={() => setRoute('admin')}>
+            <Icon name="shield" size={18} />
+            <span className="nav-label">Administración</span>
+          </div>
+        )}
+        <div className="nav-item mobile-only" onClick={onToggleTheme}>
+          <Icon name={dark ? 'sun' : 'moon'} size={18} />
+          <span className="nav-label">{dark ? 'Modo claro' : 'Modo oscuro'}</span>
+        </div>
         <div className={'nav-item' + (route === 'settings' ? ' active' : '')} onClick={() => setRoute('settings')} title="Configuración">
           <Icon name="gear" size={18} />
           <span className="nav-label">Configuración</span>
@@ -276,6 +289,11 @@ function Shell({ t, setTweak }: { t: Tweaks; setTweak: SetTweak }) {
   const me = state.currentUser
   const [route, setRoute] = React.useState<Route>(() => landingRoute(me))
   const [collapsed, setCollapsed] = React.useState(false)
+  // Teléfono: el menú lateral es un cajón sobre el contenido (abre con el botón de
+  // menú, cierra al elegir una vista o tocar fuera). En escritorio se colapsa a íconos.
+  const isMobile = useIsMobile()
+  const [navOpen, setNavOpen] = React.useState(false)
+  const go = (r: Route) => { setRoute(r); setNavOpen(false) }
   const [openProj, setOpenProj] = React.useState<Project | null>(null)
   const [editProj, setEditProj] = React.useState<Project | null>(null)
   const [openIPId, setOpenIPId] = React.useState<string | null>(null)   // pago interno a abrir (desde notificación)
@@ -328,26 +346,27 @@ function Shell({ t, setTweak }: { t: Tweaks; setTweak: SetTweak }) {
   }
 
   return (
-    <div className={'app' + (collapsed ? ' collapsed' : '')}>
-      <Sidebar route={route} setRoute={setRoute} />
+    <div className={'app' + (!isMobile && collapsed ? ' collapsed' : '') + (isMobile && navOpen ? ' nav-open' : '')}>
+      <Sidebar route={route} setRoute={go} dark={!!t.light} onToggleTheme={() => setTweak('light', !t.light)} />
+      <div className="nav-scrim" onClick={() => setNavOpen(false)}></div>
       <div className="main">
         <header className="topbar">
-          <button className="icon-btn" onClick={() => setCollapsed(c => !c)} title="Colapsar menú"><Icon name="menu" size={17} /></button>
-          <div>
+          <button className="icon-btn" onClick={() => isMobile ? setNavOpen(o => !o) : setCollapsed(c => !c)} title={isMobile ? 'Menú' : 'Colapsar menú'}><Icon name="menu" size={17} /></button>
+          <div className="min-w-0">
             <h1>{TITLES[route]}</h1>
             <div className="crumb">CC RACKS MEXICO S.A. DE C.V</div>
           </div>
           <div className="flex-1"></div>
           {me && <span className={'badge-role mr-1 role-' + me.role}>{isSuperadmin(me.role) ? 'Super' : roleLabel(me.role)}</span>}
           {isAdminRole(me?.role) && (
-            <button className={'icon-btn' + (route === 'admin' ? ' active' : '')} onClick={() => setRoute('admin')} title="Administración">
+            <button className={'icon-btn desktop-only' + (route === 'admin' ? ' active' : '')} onClick={() => setRoute('admin')} title="Administración">
               <Icon name="shield" size={17} />
             </button>
           )}
           <button className={'icon-btn' + (route === 'agenda' ? ' active' : '')} onClick={() => setRoute('agenda')} title="Agenda">
             <Icon name="calendar" size={17} />
           </button>
-          <button className="icon-btn" onClick={() => setTweak('light', !t.light)} title={t.light ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}>
+          <button className="icon-btn desktop-only" onClick={() => setTweak('light', !t.light)} title={t.light ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}>
             <Icon name={t.light ? 'sun' : 'moon'} size={17} />
           </button>
           <NotificationsBell onOpenProject={onOpenProject} onOpenInternalPayment={(id) => { setRoute('internal_payments'); setOpenIPId(id) }} onOpenMovements={(id) => { setRoute('movements'); setOpenMovId(id) }} onOpenClients={() => setRoute('clients')} onOpenVacaciones={() => setRoute('vacaciones')} onOpenOrders={(auth) => setRoute(auth ? 'oc_auth' : 'orders')} />

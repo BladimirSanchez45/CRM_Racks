@@ -115,6 +115,7 @@ export function EstadisticasPage() {
           {/* División: ambas o solo una */}
           <Seg value={division} onChange={setDivision} options={[{ value: '', label: 'Ambas divisiones' }, ...DIVISIONES.map(m => ({ value: m, label: m }))]} />
           {/* Periodo: todos los meses o un mes concreto (por fecha de registro del proyecto) */}
+          <span className="flex items-center gap-2 flex-none">
           <button className={'btn btn-sm ' + (ym ? 'btn-ghost' : '')} onClick={() => setYm('')} title="Ver todos los meses">Todo</button>
           <button className="btn btn-ghost btn-sm" disabled={!!ym && ym <= minYm} onClick={() => setYm(ym ? ymAdd(ym, -1) : currentYm)} title="Mes anterior">
             <Icon name="chevron" size={14} className="rotate-180" />
@@ -123,6 +124,7 @@ export function EstadisticasPage() {
           <button className="btn btn-ghost btn-sm" disabled={!ym || ym >= currentYm} onClick={() => setYm(ymAdd(ym, 1))} title="Mes siguiente">
             <Icon name="chevron" size={14} />
           </button>
+          </span>
         </div>
       } />
 
@@ -149,7 +151,7 @@ export function EstadisticasPage() {
                 const neg = g.utilidad < 0
                 const w = (Math.abs(g.utilidad) / maxUtil) * 100
                 return (
-                  <div key={g.origen} className="flex items-center gap-3">
+                  <div key={g.origen} className="bar-row flex items-center gap-3">
                     <div className="w-[170px] flex-none text-[12.5px] text-tx-1 truncate" title={g.origen}>{g.origen}</div>
                     <div className="flex-1 h-[22px] bg-bg-1 border border-line relative">
                       <div className="h-full opacity-90" style={{ width: `${w}%`, background: neg ? 'var(--danger)' : colorOf(g.origen), minWidth: 3, transition: 'width .5s ease' }}></div>
@@ -176,7 +178,7 @@ export function EstadisticasPage() {
                 const w = (g.count / maxCount) * 100
                 const pct = totalProyectos > 0 ? (g.count / totalProyectos) * 100 : 0
                 return (
-                  <div key={g.origen} className="flex items-center gap-3">
+                  <div key={g.origen} className="bar-row flex items-center gap-3">
                     <div className="w-[170px] flex-none text-[12.5px] text-tx-1 truncate" title={g.origen}>{g.origen}</div>
                     <div className="flex-1 h-[22px] bg-bg-1 border border-line relative">
                       <div className="h-full opacity-90" style={{ width: `${w}%`, background: colorOf(g.origen), minWidth: 3, transition: 'width .5s ease' }}></div>

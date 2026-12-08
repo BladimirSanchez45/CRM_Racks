@@ -194,7 +194,7 @@ function ListDetail({ list, onBack }: { list: MovementList; onBack: () => void }
 
   return (
     <div>
-      <div className="flex items-center gap-3 mb-[18px]">
+      <div className="flex items-center gap-3 mb-[18px] flex-wrap">
         <button className="btn btn-ghost btn-sm" onClick={onBack}><Icon name="arrowRight" size={14} className="rotate-180" /> Volver</button>
         <div className="sec-title m-0 flex items-center gap-3"><h2 className="m-0">{list.name}</h2> {listBadge(list)}</div>
         <div className="flex-1"></div>

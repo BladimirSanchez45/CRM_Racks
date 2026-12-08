@@ -339,6 +339,8 @@ select.select { appearance: none; background-image: url("data:image/svg+xml,%3Cs
 .modal-h .m-ttl { @apply font-display font-bold text-[17px] flex-1 tracking-[-0.01em]; }
 .modal-b { @apply p-6; }
 .modal-f { @apply flex gap-2.5 justify-end px-6 py-4 border-t border-line bg-bg-1; }
+/* Contenido que llega hasta el borde del modal: cancela el padding de .modal-b (cambia en móvil). */
+.modal-bleed { margin: -24px; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: translateY(-10px) scale(.98); } }
 
@@ -419,3 +421,136 @@ body.light ::-webkit-scrollbar-thumb { background: #2e3949; background-clip: con
 @keyframes slideup { from { transform: translateY(9px); } }
 .animate-in { animation: slideup .32s cubic-bezier(.2,.7,.3,1) both; }
 @media (prefers-reduced-motion: reduce) { .animate-in { animation: none; } }
+
+/* ============================================================
+   RESPONSIVE — TELÉFONO (≤ 767px)
+   Todo lo móvil vive aquí, FUERA de las capas (@layer) a propósito:
+   así estas reglas le ganan a las utilidades Tailwind escritas en el
+   JSX y una vista nueva se adapta sola, sin tocarla.
+   - El corte va en px (no en rem): la raíz mide 14px, así que los
+     breakpoints de Tailwind (md: = 48rem) NO caen en 768px. En JS se
+     usa el mismo corte con `useIsMobile()` (core/ui.tsx).
+   - Rejillas: las `grid-cols-N` se apilan en una columna. Excepciones:
+       · filas de KPI                      → 2 columnas
+       · mosaicos chicos (gap-2 / gap-2.5) → conservan sus columnas
+       · resúmenes centrados (text-center) → conservan sus columnas
+       · `keep-cols`                       → clase para excluir a mano
+   - Tablas: nunca se aprietan; se deslizan de lado dentro de su tarjeta.
+   ============================================================ */
+.nav-scrim { display: none; }
+@media (min-width: 768px) { .mobile-only { display: none !important; } }
+
+@media (max-width: 767px) {
+  .desktop-only { display: none !important; }
+
+  /* ---- Shell: el menú lateral es un cajón que entra desde la izquierda ---- */
+  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); }
+  .sidebar {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 60;
+    width: min(84vw, 300px);
+    transform: translateX(-102%);
+    transition: transform .22s cubic-bezier(.2,.7,.3,1);
+    box-shadow: var(--shadow-2);
+  }
+  .app.nav-open .sidebar { transform: none; }
+  .app.nav-open .nav-scrim {
+    display: block; position: fixed; inset: 0; z-index: 55;
+    background: rgba(20,28,42,0.45); animation: fade .15s ease;
+  }
+  .brand-logo { max-width: 170px; }
+  .nav-item { padding-top: 11px; padding-bottom: 11px; }   /* blanco táctil más alto */
+
+  .topbar { height: 56px; padding: 0 12px; gap: 8px; }
+  .topbar h1 { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar .crumb, .topbar .badge-role { display: none; }
+  .topbar .icon-btn { width: 36px; height: 36px; flex: none; }
+
+  .content { padding: 14px 12px 28px; }
+  .login-wrap { min-height: 100dvh; padding: 16px; }
+  .login-card { padding: 22px 18px; }
+
+  /* iOS hace zoom al enfocar campos con letra menor a 16px. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px; }
+
+  /* ---- Rejillas ---- */
+  :is(.grid-cols-2, .grid-cols-3, .grid-cols-4, .grid-cols-5, [class*="grid-cols-["]):not(.gap-2, .gap-2\.5, .text-center, .keep-cols) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :is(.grid-cols-2, .grid-cols-3, .grid-cols-4, .grid-cols-5):has(> .kpi) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  }
+  /* KPI impar al final: ocupa el renglón completo en vez de quedar cojo. */
+  :has(> .kpi) > .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* Lo que abarcaba 2–3 columnas ahora abarca el renglón, haya 1 o 2 columnas. */
+  .col-span-2, .col-span-3, .field-span { grid-column: 1 / -1 !important; }
+  /* Resúmenes de 3 cifras que conservan columnas: letra más chica para que quepan. */
+  .grid-cols-3.text-center > div { min-width: 0; overflow-wrap: anywhere; }
+  .grid-cols-3.text-center .font-display { font-size: 12.5px; }
+  .grid-cols-3.text-center .label-k { font-size: 10px; }
+
+  /* ---- KPI ---- */
+  .kpi { padding: 13px 14px; }
+  .kpi .k-val { font-size: 20px; margin-top: 6px; }
+  .kpi .k-val.text-\[24px\] { font-size: 16px; }
+  .kpi .k-val.text-\[20px\] { font-size: 14px; }
+  .kpi .k-label { font-size: 11.5px; }
+  .kpi .k-foot { font-size: 11px; margin-top: 6px; }
+  .kpi .k-ic { display: none; }
+
+  /* ---- Tarjetas y encabezados ---- */
+  .card-h { padding: 12px 14px; flex-wrap: wrap; row-gap: 6px; }
+  .card-b { padding: 14px; }
+  .sec-title { flex-wrap: wrap; row-gap: 2px; }
+
+  /* ---- Barras de herramientas: todo lo que iba en un renglón ahora envuelve ---- */
+  .spread, .spread > .flex { flex-wrap: wrap; }
+  .flex-wrap > .flex-1:empty { display: none; }                       /* espaciadores */
+  .flex-wrap > .relative:has(> .input), .flex-wrap > .w-\[280px\] {   /* buscador: renglón completo */
+    flex: 1 1 100%; max-width: none; width: auto;
+  }
+  .flex-wrap > .select, .spread .select { flex: 1 1 150px; width: auto; min-width: 0; max-width: 100%; }
+  /* Renglón de anuncio (Campañas): el nombre arriba; importe, % y quitar abajo. */
+  .ad-row { flex-wrap: wrap; }
+  .ad-row > .input { flex: 1 1 100%; }
+  .ad-row > .w-\[130px\] { flex: 1 1 0; width: auto; }
+  /* Filas "etiqueta … valor": que nunca se peguen. */
+  .justify-between > .label-k { flex: none; margin-right: 12px; }
+  .justify-between > .label-k + * { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .seg { max-width: 100%; overflow-x: auto; }
+  .seg button { flex: none; white-space: nowrap; }
+
+  /* Fila "nombre | barra | importe": nombre e importe arriba, barra abajo a todo el ancho. */
+  .bar-row { flex-wrap: wrap; row-gap: 4px; }
+  .bar-row > :nth-child(1) { order: 1; flex: 1 1 0; width: auto; min-width: 0; }
+  .bar-row > :nth-child(3) { order: 2; flex: 0 1 auto; width: auto; max-width: 68%; }
+  .bar-row > :nth-child(2) { order: 3; flex: 1 1 100%; }
+
+  /* ---- Tablas: scroll horizontal dentro de su contenedor ---- */
+  :has(> table.tbl) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tbl th { padding: 10px 12px; }
+  .tbl td { padding: 11px 12px; }
+  /* Cada columna toma el ancho de su contenido (tope de 230px por celda; lo más largo
+     envuelve ahí): mejor deslizar de lado que leer celdas partidas en tres renglones. */
+  table.tbl:not(.tbl-matrix) { width: max-content; min-width: 100%; }   /* la matriz de Inventario trae su propio ancho */
+  .tbl:not(.tbl-matrix) td { max-width: 230px; }
+  .tbl .mono, .tbl .num { white-space: nowrap; }                    /* folios, fechas e importes en una línea */
+
+  /* ---- Modales: casi a pantalla completa ---- */
+  .modal-scrim { padding: 10px 8px 24px; }
+  .modal-h { padding: 14px 16px; }
+  .modal-h .m-ttl { font-size: 15.5px; }
+  .modal-b { padding: 16px; }
+  .modal-f { padding: 12px 16px; flex-wrap: wrap; }
+  .modal-bleed { margin: -16px; }
+
+  /* ---- Tablero de proyectos: columnas casi del ancho de la pantalla, con imán ---- */
+  .kanban { scroll-snap-type: x proximity; }
+  .kan-col { width: 80vw; max-width: 300px; scroll-snap-align: start; }
+
+  /* ---- Agenda: la semana se lee como lista de días ---- */
+  .agenda-week { grid-template-columns: minmax(0, 1fr); }
+  .agenda-week .min-h-\[160px\] { min-height: 0; }
+
+  /* ---- Panel de notificaciones: de orilla a orilla ---- */
+  .notif-panel { left: 8px; right: 8px !important; width: auto; }
+}

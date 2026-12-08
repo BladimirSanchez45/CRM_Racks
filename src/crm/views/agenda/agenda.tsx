@@ -428,7 +428,7 @@ export function AgendaPage({ onOpenProject }: { onOpenProject?: (p: Project) => 
 
       {/* Barra de navegación de fechas */}
       <div className="card mb-3.5">
-        <div className="flex items-center gap-2 px-3.5 py-2.5">
+        <div className="flex items-center gap-2 px-3.5 py-2.5 flex-wrap">
           <button className="icon-btn" title="Anterior" onClick={() => setDate(addDays(-step, date))}>
             <Icon name="chevron" size={16} className="rotate-180" />
           </button>
@@ -468,7 +468,7 @@ export function AgendaPage({ onOpenProject }: { onOpenProject?: (p: Project) => 
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-7 gap-2">
+        <div className="agenda-week grid grid-cols-7 gap-2">
           {semana.map((d, i) => {
             const items = forDay(d)
             const esHoy = d === TODAY_ISO

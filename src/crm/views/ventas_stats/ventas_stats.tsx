@@ -309,7 +309,8 @@ export function SalesStatsPage({ onOpenProject }: { onOpenProject: (p: Project) 
             {/* Quien solo ve porcentajes únicamente puede filtrarse a sí mismo. */}
             {vendedores.filter(v => !ocultar(v.id)).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
-          {/* Navegación por mes */}
+          {/* Navegación por mes (un solo bloque: en teléfono envuelve junto, no se parte) */}
+          <span className="flex items-center gap-2 flex-none">
           <button className="btn btn-ghost btn-sm" disabled={ym <= minYm} onClick={() => setYm(ymAdd(ym, -1))} title="Mes anterior">
             <Icon name="chevron" size={14} className="rotate-180" />
           </button>
@@ -317,6 +318,7 @@ export function SalesStatsPage({ onOpenProject }: { onOpenProject: (p: Project) 
           <button className="btn btn-ghost btn-sm" disabled={ym >= currentYm} onClick={() => setYm(ymAdd(ym, 1))} title="Mes siguiente">
             <Icon name="chevron" size={14} />
           </button>
+          </span>
           {/* Meta del mes elegido */}
           {editing ? (
             <span className="flex items-center gap-1.5">
@@ -367,7 +369,7 @@ export function SalesStatsPage({ onOpenProject }: { onOpenProject: (p: Project) 
           </div>
           <div className="card-b">
             {/* Equipo completo primero, como referencia */}
-            <div className="flex items-center gap-3 pb-3 mb-3 border-b border-line-soft">
+            <div className="bar-row flex items-center gap-3 pb-3 mb-3 border-b border-line-soft">
               <div className="w-[130px] flex-none text-[12.5px] font-semibold">EQUIPO</div>
               <div className="flex-1 h-[22px] bg-bg-1 border border-line relative overflow-hidden">
                 {isCurrent && !sellerId && <div className="absolute inset-y-0 left-0" style={{ width: `${Math.min(100, meta > 0 ? (proyeccion / meta) * 100 : 0)}%`, background: 'var(--acc)', opacity: .28 }}></div>}
@@ -389,7 +391,7 @@ export function SalesStatsPage({ onOpenProject }: { onOpenProject: (p: Project) 
                 const editandoEste = editSeller === r.v.id
                 const oculto = ocultar(r.v.id)   // compañero: solo el porcentaje
                 return (
-                  <div key={r.v.id} className={'flex items-center gap-3' + (oculto ? '' : ' cursor-pointer')} style={{ opacity: dim ? .35 : 1, transition: 'opacity .2s' }}
+                  <div key={r.v.id} className={'bar-row flex items-center gap-3' + (oculto ? '' : ' cursor-pointer')} style={{ opacity: dim ? .35 : 1, transition: 'opacity .2s' }}
                     onClick={() => { if (!editandoEste && !oculto) setSellerId(activo ? '' : r.v.id) }} title={oculto ? undefined : activo ? 'Quitar filtro' : `Ver solo a ${r.v.name}`}>
                     <div className="w-[130px] flex-none text-[12.5px] truncate" style={{ color: activo ? 'var(--acc)' : 'var(--tx-1)', fontWeight: activo ? 700 : 400 }} title={r.v.name}>{r.v.name}</div>
                     <div className="flex-1 h-[22px] bg-bg-1 border border-line relative overflow-hidden">

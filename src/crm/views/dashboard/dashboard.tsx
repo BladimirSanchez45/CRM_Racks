@@ -199,7 +199,7 @@ function SalesGoalCard() {
             const pct = r.meta > 0 ? (r.total / r.meta) * 100 : 0
             const cumplio = r.meta > 0 && r.total >= r.meta
             return (
-              <div key={r.v.id} className="flex items-center gap-3">
+              <div key={r.v.id} className="bar-row flex items-center gap-3">
                 <div className="w-[110px] flex-none text-[12.5px] text-tx-1 truncate" title={r.v.name}>{r.v.name}</div>
                 <div className="flex-1 h-[20px] bg-bg-1 border border-line relative overflow-hidden">
                   <div className="h-full opacity-90" style={{ width: `${Math.min(100, pct)}%`, background: cumplio ? 'var(--ok)' : SELLER_PALETTE[i % SELLER_PALETTE.length], minWidth: r.total ? 3 : 0, transition: 'width .5s ease' }}></div>

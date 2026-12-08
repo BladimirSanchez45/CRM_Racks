@@ -28,7 +28,7 @@ function Section({ title, desc, children }: { title: string; desc: string; child
 /** Fila etiqueta/valor (para datos de solo lectura). Valor pegado a la etiqueta. */
 function InfoRow({ label, children, last }: { label: string; children: React.ReactNode; last?: boolean }) {
   return (
-    <div className={'grid grid-cols-[120px_1fr] items-center gap-3 py-2.5' + (last ? '' : ' border-b border-line-soft')}>
+    <div className={'keep-cols grid grid-cols-[120px_1fr] items-center gap-3 py-2.5' + (last ? '' : ' border-b border-line-soft')}>
       <span className="text-[12.5px] text-tx-2">{label}</span>
       <span className="min-w-0 truncate">{children}</span>
     </div>

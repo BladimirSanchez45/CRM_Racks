@@ -73,7 +73,7 @@ function CampaignForm({ campaign, onClose }: { campaign?: Campaign; onClose: () 
           const amt = +ad.amount || 0
           const pct = budgetNum > 0 ? (amt / budgetNum) * 100 : 0
           return (
-            <div key={ad.id} className="flex items-center gap-2">
+            <div key={ad.id} className="ad-row flex items-center gap-2">
               <input className="input flex-1" value={ad.name} onChange={e => setAd(ad.id, { name: e.target.value })} placeholder={`Anuncio ${i + 1}`} />
               <div className="w-[130px]"><MoneyInput value={ad.amount} onChange={v => setAd(ad.id, { amount: v })} placeholder="0" /></div>
               <div className="w-[86px] relative">
