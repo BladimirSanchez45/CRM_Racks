@@ -607,9 +607,27 @@ export function RemisionesPage() {
   const readOnly = isDireccion(state.currentUser?.role)   // dirección: ver sin crear/editar/eliminar
   const [form, setForm] = React.useState<Remision | {} | null>(null)
   const [fStatus, setFStatus] = React.useState('')
+  const [q, setQ] = React.useState('')
+
+  // Buscador: sin acentos ni mayúsculas; cada palabra debe aparecer en algún dato de la remisión
+  // (folio, proyecto, alias, cliente, destino, transportista, quien recibe, OC o material).
+  const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const words = norm(q).split(/\s+/).filter(Boolean)
+  const matches = (r: Remision) => {
+    if (!words.length) return true
+    const proj = state.projects.find(p => p.id === r.projectId)
+    const carrier = r.carrierId ? sel.supplier(state, r.carrierId) : undefined
+    const text = norm([
+      r.number, proj?.code, proj?.alias, proj ? sel.clientName(state, proj.client) : '',
+      r.destination, carrier?.name, r.receivedBy, r.phone, r.notes, deliveryTypeLabel(r.deliveryType), r.division,
+      ...r.items.flatMap(it => [it.orderNumber, it.code, it.description]),
+    ].filter(Boolean).join(' '))
+    return words.every(w => text.includes(w))
+  }
 
   const rows = state.remisiones
     .filter(r => !fStatus || r.status === fStatus)
+    .filter(matches)
     .sort((a, b) => (a.date < b.date ? 1 : -1))
 
   const emitidas = state.remisiones.filter(r => r.status === 'Emitida').length
@@ -629,6 +647,10 @@ export function RemisionesPage() {
       </div>
 
       <div className="flex gap-2 mb-3.5 items-center flex-wrap">
+        <div className="relative flex-[1_1_220px] max-w-[300px]">
+          <Icon name="search" size={15} className="absolute left-[11px] top-2.5 text-tx-3" />
+          <input className="input pl-[34px]" placeholder="Buscar folio, proyecto, cliente, OC…" value={q} onChange={e => setQ(e.target.value)} />
+        </div>
         <span className="label-k">Filtrar:</span>
         <div className="seg">
           <button className={!fStatus ? 'on' : ''} onClick={() => setFStatus('')}>Todas</button>
@@ -660,7 +682,7 @@ export function RemisionesPage() {
             </tbody>
           </table>
         </div>
-        {rows.length === 0 && <Empty icon="truck">Sin remisiones registradas</Empty>}
+        {rows.length === 0 && <Empty icon="truck">{q || fStatus ? 'Ninguna remisión coincide con la búsqueda' : 'Sin remisiones registradas'}</Empty>}
       </div>
 
       {form && <RemisionForm remision={'id' in form ? form : undefined} onClose={() => setForm(null)} readOnly={readOnly} />}
