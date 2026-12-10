@@ -192,8 +192,11 @@ export const canSeeAllProspects = (u?: { role?: Role; title?: string } | null): 
 
 /** Etiquetas de los estatus de la cola de almacén (las comparten Almacén e Inventario). */
 export const WAREHOUSE_STATUS_LABEL: Record<WarehouseStatus, string> = {
-  pendiente: 'Por iniciar', proceso: 'En proceso', pausado: 'Pausado', espera: 'Pendiente', preparado: 'Listo', listo: 'Terminado',
+  pendiente: 'Por iniciar', proceso: 'En proceso', pausado: 'Pausado', espera: 'Pendiente', preparado: 'Listo', por_enviar: 'Por enviar', listo: 'Terminado',
 }
+/** ¿El trabajo ya está preparado en almacén y solo espera salir? ("Listo" o "Por enviar"):
+ *  sigue en la cola pero ya no suma carga, y su material ya se ocupó. */
+export const whPreparado = (s: WarehouseStatus) => s === 'preparado' || s === 'por_enviar'
 
 /** Comisión bancaria sobre la lista de movimientos "por fuera" (total = subtotal × (1 + tasa)).
  *  Bajó de 5.3% a 4.5% el 2026-09-10: las listas con fecha anterior conservan el 5.3%. */
@@ -1828,15 +1831,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           status: action.status,
           // Sella la primera vez que arranca y cuándo se terminó (o lo limpia al reabrir).
           ...(action.status === 'proceso' && !item.startedAt ? { startedAt: nowISO() } : {}),
-          // "Listo" sella readyAt la primera vez; se conserva al Terminar y se limpia al reabrir.
-          ...(action.status === 'preparado' ? { readyAt: item.readyAt ?? nowISO() } : action.status === 'listo' ? {} : { readyAt: undefined }),
+          // "Listo" / "Por enviar" sellan readyAt la primera vez; se conserva al Terminar y se limpia al reabrir.
+          ...(whPreparado(action.status) ? { readyAt: item.readyAt ?? nowISO() } : action.status === 'listo' ? {} : { readyAt: undefined }),
           ...(action.status === 'listo' ? { doneAt: nowISO() } : { doneAt: undefined }),
         }
         rawDispatch({ type: 'UPSERT_WAREHOUSE_ITEM', item: updated })
         const thunks: (() => Promise<void>)[] = [() => saveWarehouseItem(updated)]
         const ord = s.orders.find(o => o.id === item.orderId)
         const proj = ord?.projectId ? s.projects.find(p => p.id === ord.projectId) : undefined
-        if (action.status === 'preparado' && item.status !== 'preparado' && ord) {
+        // Solo al ENTRAR a preparado ("Listo" o "Por enviar"); pasar de uno al otro no vuelve a avisar.
+        if (whPreparado(action.status) && !whPreparado(item.status) && ord) {
           // Al quedar LISTO en almacén se avisa a LOGÍSTICA (coordina el envío) y al VENDEDOR del proyecto.
           const logi = s.users.filter(u => u.role === 'logistica' && u.active && u.id !== s.currentUser?.id)
           const vendedor = proj ? s.users.filter(u => u.id === proj.seller && u.active && u.id !== s.currentUser?.id) : []
@@ -2512,9 +2516,9 @@ export const sel = {
     const proceso = q.filter(w => w.status === 'proceso')
     const pendiente = q.filter(w => w.status === 'pendiente')
     const pausado = q.filter(w => w.status === 'pausado')
-    // Lo ya preparado ("Listo") sigue en la cola hasta que sale, pero ya no es carga.
-    const preparado = q.filter(w => w.status === 'preparado')
-    const carga = q.filter(w => w.status !== 'preparado')
+    // Lo ya preparado ("Listo" / "Por enviar") sigue en la cola hasta que sale, pero ya no es carga.
+    const preparado = q.filter(w => whPreparado(w.status))
+    const carga = q.filter(w => !whPreparado(w.status))
     return {
       proceso: proceso.length,
       pendiente: pendiente.length,

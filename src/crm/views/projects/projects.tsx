@@ -244,10 +244,17 @@ export function ProjectsPage() {
   const [detail, setDetail] = React.useState<Project | null>(null)
   const [form, setForm] = React.useState<object | null>(null) // {} para nuevo
   const [editing, setEditing] = React.useState(false)
-  const [f, setF] = React.useState({ q: '', stage: '', client: '', supplier: '', seller: '' })
+  const [f, setF] = React.useState({ q: '', stage: '', client: '', supplier: '', seller: '', sistema: '' })
+
+  // Sistemas para el filtro: los que de verdad tienen los proyectos visibles (incluye
+  // los capturados como "Otro", que no están en el catálogo), en orden alfabético.
+  const SIN_SISTEMA = '__sin__'
+  const sistemas = [...new Set(mine.map(p => (p.sistemaVendido || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'))
+  const haySinSistema = mine.some(p => !(p.sistemaVendido || '').trim())
 
   const filtered = mine.filter(p => {
     if (f.stage && p.stage !== f.stage) return false
+    if (f.sistema && (f.sistema === SIN_SISTEMA ? !!(p.sistemaVendido || '').trim() : (p.sistemaVendido || '').trim() !== f.sistema)) return false
     if (f.client && p.client !== f.client) return false
     if (f.supplier && !p.suppliers.includes(f.supplier)) return false
     if (f.seller && p.seller !== f.seller) return false
@@ -260,7 +267,7 @@ export function ProjectsPage() {
   })
 
   const openDetail = (p: Project) => { setDetail(p); setEditing(false) }
-  const hasFilters = f.stage || f.client || f.supplier || f.seller || f.q
+  const hasFilters = f.stage || f.client || f.supplier || f.seller || f.sistema || f.q
 
   // Para la vista Tablero: fijamos la altura de esta página al área visible del
   // contenedor de scroll (.content), de modo que el tablero (flex-1) llene justo
@@ -310,6 +317,11 @@ export function ProjectsPage() {
           <option value="">Todas las etapas</option>
           {STAGES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
         </Select>
+        <Select value={f.sistema} onChange={e => setF({ ...f, sistema: e.target.value })} className="w-auto min-w-[150px]">
+          <option value="">Todos los sistemas</option>
+          {sistemas.map(s => <option key={s} value={s}>{s}</option>)}
+          {haySinSistema && <option value={SIN_SISTEMA}>Sin sistema</option>}
+        </Select>
         <Select value={f.client} onChange={e => setF({ ...f, client: e.target.value })} className="w-auto min-w-[150px]">
           <option value="">Todos los clientes</option>
           {state.clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -324,7 +336,7 @@ export function ProjectsPage() {
           <option value="">Todos los proveedores</option>
           {state.suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </Select>
-        {hasFilters && <button className="btn btn-ghost btn-sm" onClick={() => setF({ q: '', stage: '', client: '', supplier: '', seller: '' })}><Icon name="close" size={13} /> Limpiar</button>}
+        {hasFilters && <button className="btn btn-ghost btn-sm" onClick={() => setF({ q: '', stage: '', client: '', supplier: '', seller: '', sistema: '' })}><Icon name="close" size={13} /> Limpiar</button>}
       </div>
 
       {view === 'kanban' ? <Kanban projects={filtered} onOpen={openDetail} canMove={!isVentas && !isDir} /> : <ProjectsTable projects={filtered} onOpen={openDetail} />}

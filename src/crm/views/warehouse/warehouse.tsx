@@ -9,7 +9,7 @@
 //  Ventas ve el mismo dato en modo lectura: <WarehouseLoadCard>.
 // ============================================================
 import * as React from 'react'
-import { useStore, sel, fmtDate, fmtMoney2, addDays, WAREHOUSE_STATUS_LABEL } from '../../core/data'
+import { useStore, sel, fmtDate, fmtMoney2, addDays, WAREHOUSE_STATUS_LABEL, whPreparado } from '../../core/data'
 import { Modal, Field, Input, TextArea, Select, Badge, DocChip, Confirm, Empty, Seg, SecTitle } from '../../core/ui'
 import { Icon } from '../../core/icons'
 import { InventoryLowCard, ConsumoModal } from '../inventory/inventory'
@@ -28,10 +28,12 @@ const STATUS_META: Record<WarehouseStatus, { label: string; color: string }> = {
   espera:    { label: WAREHOUSE_STATUS_LABEL.espera,    color: 'var(--st-3)' },
   // "Listo" = preparado en almacén, esperando salir. "Terminado" = ya salió (deja la cola).
   preparado: { label: WAREHOUSE_STATUS_LABEL.preparado, color: 'var(--ok)' },
+  // "Por enviar" = ya preparado y a la espera del envío (misma familia que "Listo": no suma carga).
+  por_enviar: { label: WAREHOUSE_STATUS_LABEL.por_enviar, color: 'var(--st-8)' },
   listo:     { label: WAREHOUSE_STATUS_LABEL.listo,     color: 'var(--acc)' },
 }
 /** Orden en que se ofrecen los estatus en el selector. */
-const STATUSES: WarehouseStatus[] = ['pendiente', 'proceso', 'pausado', 'espera', 'preparado', 'listo']
+const STATUSES: WarehouseStatus[] = ['pendiente', 'proceso', 'pausado', 'espera', 'preparado', 'por_enviar', 'listo']
 
 /** ¿Este usuario puede MOVER la cola? Almacén (dueño del proceso) y admin. */
 const canManageWarehouse = (role?: string | null) => role === 'almacen' || role === 'admin' || role === 'superadmin'
@@ -383,8 +385,8 @@ export function WarehousePage() {
 
   const marcar = (item: WarehouseItem, status: WarehouseStatus) =>
     dispatch({ type: 'SET_WAREHOUSE_STATUS', id: item.id, status })
-  // "Listo" (preparado) y "Terminado" (salió) son los estatus en que el material ya se ocupó.
-  const yaOcupado = (s: WarehouseStatus) => s === 'preparado' || s === 'listo'
+  // "Listo", "Por enviar" y "Terminado" (salió) son los estatus en que el material ya se ocupó.
+  const yaOcupado = (s: WarehouseStatus) => whPreparado(s) || s === 'listo'
   /** Cambio de estado con candado: al pasar a "Listo" o "Terminado" se revisa que el
    *  material ya se haya descontado del inventario. No bloquea —hay OC cuyo material
    *  no sale de almacén— pero obliga a decidirlo a propósito. */
@@ -712,7 +714,7 @@ export function WarehouseDashboard({ onNavigate }: { onNavigate: (route: string)
   // Lo que está en proceso primero; después, lo que sigue en la fila.
   const enProceso = queue.filter(w => w.status === 'proceso')
   // Lo ya preparado ("Listo") no está esperando turno: no va en "lo que sigue".
-  const siguientes = queue.filter(w => w.status !== 'proceso' && w.status !== 'preparado').slice(0, 6)
+  const siguientes = queue.filter(w => w.status !== 'proceso' && !whPreparado(w.status)).slice(0, 6)
   const sinClasificar = queue.filter(w => !sel.warehouseClasificado(w))
   // Terminados en los últimos 7 días. `doneAt` es ISO completo, así que basta
   // comparar contra la fecha: '2026-08-03T…' >= '2026-07-27' funciona por texto.

@@ -740,11 +740,13 @@ export type WarehouseSize = 'S' | 'M' | 'L'
  *  ejemplo, para darle prioridad a otro): se distingue de 'pendiente', que
  *  nunca se ha tocado. 'preparado' ("Listo" en pantalla) = almacén ya lo tiene
  *  preparado y espera a que salga: sigue en la cola pero ya no suma carga.
+ *  'por_enviar' ("Por enviar" en pantalla) = ya preparado y a la espera del envío:
+ *  se trata igual que 'preparado' (sigue en la cola, no suma carga, conserva readyAt).
  *  'listo' ("Terminado" en pantalla) = ya salió de almacén; deja la cola.
  *  'espera' ("Pendiente" en pantalla) = detenido porque le falta algo (material,
  *  información…): sigue en la cola y sigue sumando carga. OJO: la clave
  *  'pendiente' es la que en pantalla dice "Por iniciar"; no son lo mismo. */
-export type WarehouseStatus = 'pendiente' | 'proceso' | 'pausado' | 'espera' | 'preparado' | 'listo'
+export type WarehouseStatus = 'pendiente' | 'proceso' | 'pausado' | 'espera' | 'preparado' | 'por_enviar' | 'listo'
 
 /** Renglón de la cola de almacén: uno por ORDEN DE COMPRA.
  *  La unidad de trabajo de almacén es la OC (el material que llega de un
