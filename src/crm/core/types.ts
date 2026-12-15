@@ -438,7 +438,21 @@ export interface Project {
   /** Pedido SURTIDO DE ALMACÉN PROPIO: no lleva OC a proveedor. Lo marca admin/logística
    *  y permite Finalizar sin OC (la regla general exige al menos una). */
   surtidoAlmacen?: boolean
+  /** RECHAZADO (step51): el proyecto ya NO se borra al rechazarlo; queda marcado con quién,
+   *  cuándo y por qué. Los rechazados viven en `state.rejectedProjects` (no en `projects`),
+   *  así que ninguna pantalla ni reporte los cuenta; un admin puede restaurarlos. */
+  rejected?: { at: string; by: string; reason: string }
 }
+
+/** Qué hacer con una OC viva del proyecto que se rechaza. */
+export type RejectOrderDecision =
+  | { id: string; action: 'cancel' }            // la OC se cancela (y sale de la cola de almacén)
+  | { id: string; action: 'move'; to: string }  // pasa a otro proyecto
+  | { id: string; action: 'keep' }              // se queda ligada al rechazado: queda marcada y no se puede autorizar
+/** Qué hacer con los cobros del proyecto que se rechaza. */
+export type RejectCobrosDecision =
+  | { action: 'move'; to: string }              // pasan a otro proyecto (con su abono del banco)
+  | { action: 'delete' }                        // se eliminan; su abono del banco vuelve a "sin asignar"
 
 export type CommissionStatus = 'paid' | 'pending'
 
@@ -886,6 +900,8 @@ export interface AgendaEvent {
 export interface AppState {
   prospects: Prospect[]
   projects: Project[]
+  /** Proyectos RECHAZADOS (no se borran): fuera de `projects` para que nada los cuente. */
+  rejectedProjects: Project[]
   suppliers: Supplier[]
   orders: Order[]
   payments: Payment[]
@@ -1024,11 +1040,15 @@ export type Action =
   | { type: 'MOVE_STAGE'; id: string; stage: StageId }
   | { type: 'SAVE_PROJECT'; project: ProjectInput }
   | { type: 'DELETE_PROJECT'; id: string }
-  // Rechazar un proyecto CON MOTIVO: lo elimina, deja rastro en Actividad y avisa a los
-  // admins y al vendedor dueño. `prospecto` decide qué pasa con el prospecto ligado:
+  // Rechazar un proyecto CON MOTIVO: NO lo borra, lo marca como rechazado (sale de todas
+  // las pantallas; se puede restaurar), deja rastro en Actividad y avisa a los admins y
+  // al vendedor dueño. `prospecto` decide qué pasa con el prospecto ligado:
   // 'espera' (default) = vuelve a "En espera" (la venta no se concretó);
   // 'relink' = sigue Vendido apuntando a `relinkTo` (el rechazado era un DUPLICADO).
-  | { type: 'REJECT_PROJECT'; id: string; reason: string; prospecto?: 'espera' | 'relink'; relinkTo?: string }
+  // `orders` / `cobros`: qué pasa con cada OC viva y con los cobros del proyecto.
+  | { type: 'REJECT_PROJECT'; id: string; reason: string; prospecto?: 'espera' | 'relink'; relinkTo?: string; orders?: RejectOrderDecision[]; cobros?: RejectCobrosDecision }
+  // Regresa un proyecto rechazado a Proyectos (solo admin).
+  | { type: 'RESTORE_REJECTED_PROJECT'; id: string }
   | { type: 'SAVE_SUPPLIER'; supplier: SupplierInput }
   | { type: 'TOGGLE_SUPPLIER'; id: string }
   | { type: 'DELETE_SUPPLIER'; id: string }

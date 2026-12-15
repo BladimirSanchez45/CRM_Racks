@@ -2,13 +2,13 @@
 //  PROJECT VIEWS — detail drawer + create/edit form
 // ============================================================
 import * as React from 'react'
-import { useStore, sel, STAGES, stageIndex, manualNextStage, manualPrevStage, fmtMoney, fmtDate, fmtDateShort, daysBetween, addDays, docNo, docCount, DOC_LABELS, type DocKey, type DocListKey, MAX_DOCS_LISTA, stageBlockedReason, TODAY_ISO, uid, canEditProject, canRejectProject, isAdminRole, isDireccion, isIngenieria, SISTEMAS, SISTEMA_OTRO, ORIGENES, ORIGEN_OTRO, ESTADOS_MX, DIVISIONES, anunciosDe, prospectFolio, canSeeAllProspects } from '../../core/data'
+import { useStore, sel, STAGES, stageIndex, manualNextStage, manualPrevStage, fmtMoney, fmtDate, fmtDateShort, daysBetween, addDays, docNo, docCount, DOC_LABELS, type DocKey, type DocListKey, MAX_DOCS_LISTA, stageBlockedReason, TODAY_ISO, uid, canEditProject, canRejectProject, isAdminRole, isDireccion, isIngenieria, SISTEMAS, SISTEMA_OTRO, ORIGENES, ORIGEN_OTRO, ESTADOS_MX, DIVISIONES, anunciosDe, prospectFolio, canSeeAllProspects, nextProjectCode, ocPendingAuth } from '../../core/data'
 import { Modal, useUnsavedGuard, Field, Input, TextArea, Select, Combobox, FileField, MoneyInput, StageBadge, DocChip, PayBadge, Badge, Avatar, OCStatus, Empty } from '../../core/ui'
 import { Icon } from '../../core/icons'
 import { printRemision, remisionStatusBadge } from '../remisiones/remisiones'
 import { ClientForm } from '../clients/clients'
 import { WarehouseProjectLine, WarehouseLoadStrip } from '../warehouse/warehouse'
-import type { AppState, ClientPayment, ClientPaymentInput, ClientPaymentStatus, DocRef, InternalPayment, PayStatus, Project, ProjectDocs, StageId } from '../../core/types'
+import type { AppState, ClientPayment, ClientPaymentInput, ClientPaymentStatus, DocRef, InternalPayment, PayStatus, Project, ProjectDocs, RejectOrderDecision, StageId } from '../../core/types'
 
 /* ---- badge de estado de cobro + formulario de cobro del cliente ---- */
 const COBRO_COLOR: Record<ClientPaymentStatus, string> = { Cobrado: 'var(--ok)', Programado: 'var(--warn)', Cancelado: 'var(--tx-3)' }
@@ -231,14 +231,17 @@ export function ServiceRow({ label, supplierId, budget, cost, state, payments }:
 }
 
 /* ---------- Project detail drawer ---------- */
-/** Modal de rechazo de un proyecto: pide el MOTIVO (obligatorio) y lo elimina.
- *  El motivo queda en Actividad, se avisa a los admins y el prospecto de origen
- *  (si lo hay) regresa a "En espera". */
+/** Modal de rechazo de un proyecto: pide el MOTIVO (obligatorio) y lo marca como
+ *  rechazado (NO se borra; un admin puede restaurarlo desde Historial). El motivo queda
+ *  en Actividad, se avisa a los admins y el prospecto de origen (si lo hay) regresa a
+ *  "En espera". Si el proyecto tiene OC vivas o cobros, obliga a decidir qué pasa con
+ *  cada uno: así ninguna compra sigue su camino colgada de un proyecto rechazado. */
 function RejectProjectModal({ project, onDone, onClose }: { project: Project; onDone: () => void; onClose: () => void }) {
   const { state, dispatch } = useStore()
   const [reason, setReason] = React.useState('')
-  const ocs = sel.ordersForProject(state, project.id).length
-  const cobros = sel.clientPaymentsForProject(state, project.id).length
+  const ocs = sel.ordersForProject(state, project.id).filter(o => !o.cancelled)
+  const cobros = sel.clientPaymentsForProject(state, project.id)
+  const cobrosTotal = cobros.reduce((a, c) => a + c.amount, 0)
   const prospecto = state.prospects.find(x => x.convertedProjectId === project.id)
   // Si era un DUPLICADO, el prospecto sigue Vendido y se religa al proyecto que se
   // queda. Candidatos: los demás proyectos del mismo cliente (o todos, si no hay).
@@ -246,28 +249,104 @@ function RejectProjectModal({ project, onDone, onClose }: { project: Project; on
   const candidatos = mismoCliente.length ? mismoCliente : state.projects.filter(x => x.id !== project.id)
   const [prAction, setPrAction] = React.useState<'espera' | 'relink'>(() => mismoCliente.length ? 'relink' : 'espera')
   const [relinkTo, setRelinkTo] = React.useState(mismoCliente[0]?.id || '')
-  const ok = reason.trim().length >= 5 && (!prospecto || prAction === 'espera' || !!relinkTo)
+  // Destinos para mover OC / cobros: primero los del mismo cliente, luego el resto.
+  const destinos = [...mismoCliente, ...state.projects.filter(x => x.id !== project.id && x.client !== project.client)]
+  const destLabel = (x: Project) => `${x.code} · ${sel.clientName(state, x.client)}${x.alias ? ` · ${x.alias}` : ''}`
+  // Decisión por OC: sin valor por defecto, para que sea una elección consciente.
+  const [ocDec, setOcDec] = React.useState<Record<string, { action: '' | 'cancel' | 'move' | 'keep'; to: string }>>({})
+  const decOf = (id: string) => ocDec[id] ?? { action: '' as const, to: '' }
+  const setDec = (id: string, patch: Partial<{ action: '' | 'cancel' | 'move' | 'keep'; to: string }>) =>
+    setOcDec(d => ({ ...d, [id]: { ...(d[id] ?? { action: '', to: '' }), ...patch } }))
+  const [cbAction, setCbAction] = React.useState<'' | 'move' | 'delete'>('')
+  const [cbTo, setCbTo] = React.useState('')
+  const ocsOk = ocs.every(o => { const d = decOf(o.id); return d.action === 'cancel' || d.action === 'keep' || (d.action === 'move' && !!d.to) })
+  const cobrosOk = cobros.length === 0 || cbAction === 'delete' || (cbAction === 'move' && !!cbTo)
+  const ok = reason.trim().length >= 5 && (!prospecto || prAction === 'espera' || !!relinkTo) && ocsOk && cobrosOk
   const doReject = () => {
     if (!ok) return
+    const orders: RejectOrderDecision[] = ocs.map(o => {
+      const d = decOf(o.id)
+      return d.action === 'move' ? { id: o.id, action: 'move', to: d.to } : { id: o.id, action: d.action === 'cancel' ? 'cancel' : 'keep' }
+    })
     dispatch({
       type: 'REJECT_PROJECT', id: project.id, reason: reason.trim(),
       ...(prospecto ? { prospecto: prAction, relinkTo: prAction === 'relink' ? relinkTo : undefined } : {}),
+      ...(orders.length ? { orders } : {}),
+      ...(cobros.length ? { cobros: cbAction === 'move' ? { action: 'move' as const, to: cbTo } : { action: 'delete' as const } } : {}),
     })
     onClose(); onDone()
   }
   return (
-    <Modal width={480} icon="alert" title={`Rechazar ${project.code}`} sub={sel.clientName(state, project.client)} onClose={onClose}
+    <Modal width={ocs.length || cobros.length ? 600 : 480} icon="alert" title={`Rechazar ${project.code}`} sub={sel.clientName(state, project.client)} onClose={onClose}
       footer={<>
         <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
         <button className={'btn btn-danger' + (!ok ? ' opacity-50' : '')} disabled={!ok} onClick={doReject}><Icon name="close" size={14} /> Rechazar proyecto</button>
       </>}>
       <p className="m-0 mb-3 text-tx-1 leading-normal text-[13px]">
-        El proyecto se <b>elimina</b> y deja de contar en gráficas y metas. El motivo queda registrado en Actividad y se avisa a los administradores.
+        El proyecto queda <b>rechazado</b>: sale de Proyectos y deja de contar en gráficas y metas, pero <b>no se borra</b> (un administrador puede restaurarlo desde Historial) y su código {project.code} no se vuelve a usar. El motivo queda registrado en Actividad y se avisa a los administradores.
       </p>
-      {(ocs > 0 || cobros > 0) && (
-        <p className="m-0 mb-3 text-[12.5px] leading-normal" style={{ color: 'var(--warn)' }}>
-          Ojo: tiene {[ocs > 0 ? `${ocs} orden${ocs === 1 ? '' : 'es'} de compra` : '', cobros > 0 ? `${cobros} cobro${cobros === 1 ? '' : 's'} del cliente` : ''].filter(Boolean).join(' y ')} ligados; se conservan pero quedarán sin proyecto.
-        </p>
+      {ocs.length > 0 && (
+        <div className="mb-3 p-3 rounded-[8px] border" style={{ borderColor: 'var(--warn)', background: 'color-mix(in srgb, var(--warn) 8%, transparent)' }}>
+          <div className="text-[12.5px] font-semibold mb-2" style={{ color: 'var(--warn)' }}>
+            Este proyecto tiene {ocs.length} orden{ocs.length === 1 ? '' : 'es'} de compra. Decide qué pasa con {ocs.length === 1 ? 'ella' : 'cada una'}:
+          </div>
+          {ocs.map(o => {
+            const d = decOf(o.id)
+            return (
+              <div key={o.id} className="mb-2 last:mb-0">
+                <div className="flex items-center justify-between gap-3 text-[12.5px]">
+                  <div className="min-w-0">
+                    <span className="mono text-acc font-semibold">{o.number}</span>
+                    <span className="text-tx-2"> · {sel.supplier(state, o.supplierId)?.name ?? 'Sin proveedor'} · {fmtMoney(o.amount)}</span>
+                    {ocPendingAuth(o) && <span className="meta"> · pendiente de autorizar</span>}
+                  </div>
+                  <div className="w-[230px] shrink-0">
+                    <Select value={d.action} onChange={e => setDec(o.id, { action: e.target.value as 'cancel' | 'move' | 'keep' | '' })}>
+                      <option value="">¿Qué hacer con esta OC?</option>
+                      <option value="cancel">Cancelarla (ya no se compra)</option>
+                      <option value="move">Pasarla a otro proyecto</option>
+                      <option value="keep">Dejarla por reasignar</option>
+                    </Select>
+                  </div>
+                </div>
+                {d.action === 'move' && (
+                  <div className="mt-1.5">
+                    <Select value={d.to} onChange={e => setDec(o.id, { to: e.target.value })}>
+                      <option value="">Selecciona el proyecto que recibe la OC…</option>
+                      {destinos.map(x => <option key={x.id} value={x.id}>{destLabel(x)}</option>)}
+                    </Select>
+                  </div>
+                )}
+                {d.action === 'keep' && (
+                  <div className="meta mt-1">Queda marcada como "Proyecto rechazado" y no se podrá autorizar hasta que la edites y le pongas su proyecto nuevo (o la canceles).</div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {cobros.length > 0 && (
+        <div className="mb-3 p-3 rounded-[8px] border" style={{ borderColor: 'var(--warn)', background: 'color-mix(in srgb, var(--warn) 8%, transparent)' }}>
+          <div className="text-[12.5px] font-semibold mb-2" style={{ color: 'var(--warn)' }}>
+            Tiene {cobros.length} cobro{cobros.length === 1 ? '' : 's'} del cliente por {fmtMoney(cobrosTotal)}. ¿Qué pasa con {cobros.length === 1 ? 'él' : 'ellos'}?
+          </div>
+          <label className="flex items-center gap-2 text-[12.5px] text-tx-1 cursor-pointer mb-1.5">
+            <input type="radio" name="cb-reject" checked={cbAction === 'move'} onChange={() => setCbAction('move')} />
+            Pasarlos a otro proyecto (el dinero es de otra venta)
+          </label>
+          {cbAction === 'move' && (
+            <div className="mb-1.5 ml-6">
+              <Select value={cbTo} onChange={e => setCbTo(e.target.value)}>
+                <option value="">Selecciona el proyecto que recibe los cobros…</option>
+                {destinos.map(x => <option key={x.id} value={x.id}>{destLabel(x)}</option>)}
+              </Select>
+            </div>
+          )}
+          <label className="flex items-center gap-2 text-[12.5px] text-tx-1 cursor-pointer">
+            <input type="radio" name="cb-reject" checked={cbAction === 'delete'} onChange={() => setCbAction('delete')} />
+            Eliminarlos (si venían del banco, el abono vuelve a "sin asignar")
+          </label>
+        </div>
       )}
       {prospecto && (
         <div className="mb-3">
@@ -298,13 +377,16 @@ function RejectProjectModal({ project, onDone, onClose }: { project: Project; on
   )
 }
 
-export function ProjectDetail({ project, onClose, onEdit, historial = false }: { project: Project; onClose: () => void; onEdit: () => void; historial?: boolean }) {
+export function ProjectDetail({ project, onClose, onEdit, historial: historialProp = false, rechazado = false }: { project: Project; onClose: () => void; onEdit: () => void; historial?: boolean; rechazado?: boolean }) {
   const { state, dispatch } = useStore()
+  // Un proyecto RECHAZADO se consulta igual que uno del Historial (solo lectura); lo único
+  // que cambia es la acción del pie: restaurarlo (admin).
+  const historial = historialProp || rechazado
   // Ventas, dirección e ingeniería: ver sin registrar/editar cobros ni mover etapa.
   // (Ventas registra la venta, pero la cobranza la maneja Administración/Finanzas.)
   // En el HISTORIAL todo es solo lectura: la única acción es "Restaurar a Proyectos".
   const readOnly = historial || state.currentUser?.role === 'ventas' || isDireccion(state.currentUser?.role) || isIngenieria(state.currentUser?.role)
-  const p = state.projects.find(x => x.id === project.id) || project
+  const p = state.projects.find(x => x.id === project.id) || state.rejectedProjects.find(x => x.id === project.id) || project
   const client = sel.client(state, p.client)
   const seller = sel.seller(state, p.seller)
   // Prospecto del que nació la venta (si se registró con "Registrar venta" desde Prospectos).
@@ -407,7 +489,7 @@ export function ProjectDetail({ project, onClose, onEdit, historial = false }: {
   const removeDocLista = (k: DocListKey, i: number) =>
     dispatch({ type: 'SAVE_PROJECT', project: { ...p, docs: { ...p.docs, [k]: (p.docs[k] || []).filter((_, idx) => idx !== i) } } })
 
-  // Rechazar (eliminar con motivo): misma regla que editar — admin siempre;
+  // Rechazar (con motivo; no se borra): misma regla que editar — admin siempre;
   // ventas solo SU proyecto mientras siga en Registro.
   const [reject, setReject] = React.useState(false)
   const canReject = !historial && canRejectProject(state.currentUser, p)
@@ -416,7 +498,16 @@ export function ProjectDetail({ project, onClose, onEdit, historial = false }: {
     <Modal width={760} onClose={onClose}
       title={<span className="flex items-center gap-3">{p.code} <StageBadge stage={p.stage} withNum /></span>}
       sub={`${client ? client.name : ''} · ${p.city}`}
-      footer={historial ? (
+      footer={rechazado ? (
+        <>
+          <div className="meta">Rechazado por {p.rejected?.by || '—'}{p.rejected?.at ? ` el ${fmtDate(p.rejected.at.slice(0, 10))}` : ''}</div>
+          <div className="flex-1"></div>
+          {isAdminRole(state.currentUser?.role) && (
+            <button className="btn btn-primary" title="Regresa este proyecto a Proyectos, en la etapa en la que estaba"
+              onClick={() => { dispatch({ type: 'RESTORE_REJECTED_PROJECT', id: p.id }); onClose() }}><Icon name="collapse" size={15} /> Restaurar proyecto</button>
+          )}
+        </>
+      ) : historial ? (
         /* En el Historial la ÚNICA acción es restaurar: las modificaciones se hacen ya en Proyectos. */
         <>
           <div className="flex-1"></div>
@@ -425,7 +516,7 @@ export function ProjectDetail({ project, onClose, onEdit, historial = false }: {
         </>
       ) : (
         <>
-          {canReject && <button className="btn btn-ghost" style={{ color: 'var(--danger)' }} title="Elimina el proyecto dejando el motivo en Actividad" onClick={() => setReject(true)}><Icon name="close" size={15} /> Rechazar</button>}
+          {canReject && <button className="btn btn-ghost" style={{ color: 'var(--danger)' }} title="Marca el proyecto como rechazado dejando el motivo en Actividad" onClick={() => setReject(true)}><Icon name="close" size={15} /> Rechazar</button>}
           {canEditProject(state.currentUser, p) && <button className="btn btn-ghost" onClick={onEdit}><Icon name="edit" size={15} /> Editar datos</button>}
           {/* Recalcular comisiones de un proyecto finalizado (admin): útil si cambió el vendedor u overrides. */}
           {isAdminRole(state.currentUser?.role) && p.stage === 'finalizado' && (
@@ -437,6 +528,13 @@ export function ProjectDetail({ project, onClose, onEdit, historial = false }: {
           {state.currentUser?.role !== 'ventas' && !readOnly && <MoveStage project={p} />}
         </>
       )}>
+
+      {rechazado && (
+        <div className="flex items-start gap-2.5 mb-4 p-3 rounded-[8px] border text-[12.5px]" style={{ borderColor: 'var(--danger)', background: 'color-mix(in srgb, var(--danger) 10%, transparent)' }}>
+          <Icon name="close" size={17} className="mt-0.5 flex-none" style={{ color: 'var(--danger)' }} />
+          <div><strong style={{ color: 'var(--danger)' }}>Proyecto rechazado.</strong> No cuenta en Proyectos, gráficas ni metas. Motivo: {p.rejected?.reason || '—'}</div>
+        </div>
+      )}
 
       {/* stage stepper full */}
       <div className="flex gap-0.5 mb-5">
@@ -676,15 +774,6 @@ export function ProjectDetail({ project, onClose, onEdit, historial = false }: {
 }
 
 /* ---------- Create / edit form ---------- */
-// Siguiente código consecutivo: PRY-2026-### (el mayor existente + 1).
-const nextProjectCode = (projects: Project[]) => {
-  const max = projects.reduce((m, p) => {
-    const mt = /(\d+)\s*$/.exec(p.code || '')
-    return mt ? Math.max(m, parseInt(mt[1], 10)) : m
-  }, 0)
-  return `PRY-2026-${String(max + 1).padStart(3, '0')}`
-}
-
 const blank = (): ProjectFormState => ({
   code: '', stage: 'registro',
   client: '', seller: '', city: '', entidad: '', division: '', alias: '', origen: '', anuncioCodigo: '', sistemaVendido: '', ventaSubtotal: '', freight: '', install: '', weeks: '', obs: '',
@@ -768,7 +857,7 @@ export function ProjectForm({ project, prefill, onClose, onSaved }: { project?: 
     ? JSON.parse(JSON.stringify(project))
     // Proyecto nuevo (opcionalmente prellenado desde un prospecto): id estable para poder
     // enlazar el prospecto convertido; el reducer lo trata como nuevo igualmente.
-    : { ...blank(), code: nextProjectCode(state.projects), seller: isVentas ? me!.id : '', id: uid('p'), ...prefill })
+    : { ...blank(), code: nextProjectCode(state), seller: isVentas ? me!.id : '', id: uid('p'), ...prefill })
   const isNew = !project
   const set = (k: keyof ProjectFormState, v: unknown) => setP(s => ({ ...s, [k]: v }))
   // Origen: catálogo cerrado (el mismo que en prospectos); lo que no esté en él es "Otro" (texto libre).

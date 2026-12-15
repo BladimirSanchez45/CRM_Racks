@@ -292,6 +292,7 @@ function mapProject(r: any): Project {
     ...(r.remision ? { remision: r.remision } : {}),
     ...(r.restored ? { restored: true } : {}),
     ...(r.surtido_almacen ? { surtidoAlmacen: true } : {}),
+    ...(r.rejected_at ? { rejected: { at: r.rejected_at, by: r.rejected_by ?? '', reason: r.rejected_reason ?? '' } } : {}),
   }
 }
 function projectRow(p: Project): Record<string, unknown> {
@@ -313,6 +314,8 @@ function projectRow(p: Project): Record<string, unknown> {
     closed_on: p.closedOn ?? null, remision: p.remision ?? null,
     restored: p.restored ?? false,
     surtido_almacen: p.surtidoAlmacen ?? false,   // requiere step38_proyecto_surtido_almacen.sql
+    // Rechazo sin borrar: requiere step51_proyecto_rechazo_candados.sql
+    rejected_at: p.rejected?.at ?? null, rejected_by: p.rejected?.by ?? null, rejected_reason: p.rejected?.reason ?? null,
   }
 }
 export async function fetchProjects(): Promise<Project[]> {
@@ -320,6 +323,15 @@ export async function fetchProjects(): Promise<Project[]> {
   return (data ?? []).map(mapProject)
 }
 export const saveProject = (p: Project) => upsert('projects', projectRow(p))
+/** Guarda un proyecto NUEVO y devuelve el código con el que quedó en la base. El código
+ *  que propone el front lo valida un trigger (step51): si ese número ya se usó alguna vez
+ *  (aunque el proyecto ya no exista) o alguien más lo tomó al mismo tiempo, la base asigna
+ *  el siguiente y aquí se entera el front. */
+export async function saveNewProject(p: Project): Promise<string> {
+  const { data, error } = await supabase.from('projects').upsert(projectRow(p)).select('code').single()
+  if (error) throw error
+  return (data as { code?: string } | null)?.code || p.code
+}
 export const deleteProject = (id: string) => removeRow('projects', id)
 
 /* ---- Órdenes de compra ---- */
@@ -1275,5 +1287,6 @@ export async function loadAll(): Promise<Partial<AppState>> {
       fetchEmployees(), fetchVacEntitlements(), fetchVacRequests(),
       fetchSettings(), fetchActivity(), fetchNotifications(),
     ])
-  return { clients, suppliers, users, sellers, projects, orders, payments, clientPayments, commissions, remisiones, internalPayments, movementLists, movements, campaigns, materialRequests, bankTxs, cfdiDocs, prospects, agendaEvents, warehouse, invFamilies, invItems, invMoves, invKits, invConsumedOrders, employees, vacationEntitlements, vacationRequests, settings, activity, notifications, dataWarnings: [...dataWarnings] }
+  // Los rechazados van aparte: `projects` solo trae los vivos (ver Project.rejected).
+  return { clients, suppliers, users, sellers, projects: projects.filter(p => !p.rejected), rejectedProjects: projects.filter(p => p.rejected), orders, payments, clientPayments, commissions, remisiones, internalPayments, movementLists, movements, campaigns, materialRequests, bankTxs, cfdiDocs, prospects, agendaEvents, warehouse, invFamilies, invItems, invMoves, invKits, invConsumedOrders, employees, vacationEntitlements, vacationRequests, settings, activity, notifications, dataWarnings: [...dataWarnings] }
 }

@@ -143,7 +143,9 @@ export function OcAuthPage() {
                       <td className="whitespace-nowrap"><span className="mono text-acc font-semibold">{o.number}</span></td>
                       <td className="num text-tx-2 text-[12px] whitespace-nowrap">{fmtDateShort(o.date)}</td>
                       <td className="text-[12.5px] max-w-[220px] truncate">{sel.supplier(state, o.supplierId)?.name || '—'}</td>
-                      <td className="text-tx-1 text-[12px] max-w-[240px] truncate">{project ? `${project.code} · ${sel.clientName(state, project.client)}` : (o.description || 'Sin proyecto')}</td>
+                      <td className="text-tx-1 text-[12px] max-w-[240px] truncate">{project ? `${project.code} · ${sel.clientName(state, project.client)}`
+                        : sel.orderRejectedProject(state, o) ? <span className="font-semibold" style={{ color: 'var(--danger)' }}>{sel.orderRejectedProject(state, o)!.code} RECHAZADO · reasigna o cancela</span>
+                        : (o.description || 'Sin proyecto')}</td>
                       <td className="text-tx-2 text-[11.5px] max-w-[170px] truncate">{o.conditions}</td>
                       <td className="num font-semibold">{fmtMoney(o.amount)}</td>
                       <td className="text-tx-2 text-[12px]">{solicitante(state, o)}</td>

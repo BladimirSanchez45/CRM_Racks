@@ -44,7 +44,7 @@ import { WAREHOUSE_DAYS_DEFAULT, SALES_GOAL_DEFAULT } from './types'
 import {
   fetchMyProfile, signOut, loadAll,
   touchActivity, clearActivity, inactivityExpired,
-  saveProject, deleteProject as apiDeleteProject,
+  saveProject, saveNewProject, deleteProject as apiDeleteProject,
   saveOrder, saveOrderEntrega, deleteOrder as apiDeleteOrder,
   savePayment, deletePayment as apiDeletePayment,
   saveClientPayment, deleteClientPayment as apiDeleteClientPayment,
@@ -490,7 +490,7 @@ export const regimenLabel = (code?: string) =>
 //  STORE — context + reducer
 // ============================================================
 const initial: AppState = {
-  projects: [], suppliers: [], orders: [], payments: [], clientPayments: [],
+  projects: [], rejectedProjects: [], suppliers: [], orders: [], payments: [], clientPayments: [],
   clients: [], sellers: [], commissions: [], remisiones: [], internalPayments: [],
   movementLists: [], movements: [], campaigns: [], materialRequests: [], bankTxs: [], cfdiDocs: [], prospects: [], agendaEvents: [], warehouse: [],
   invFamilies: [], invItems: [], invMoves: [], invKits: [], invConsumedOrders: [],
@@ -506,6 +506,19 @@ const today = () => new Date().toISOString().slice(0, 10)
 const nowISO = () => new Date().toISOString()
 const curMonth = () => new Date().toISOString().slice(0, 7)
 const whoName = (s: AppState) => s.currentUser?.name ?? 'Sistema'
+
+/** Siguiente código de proyecto: PRY-<año actual>-### = el mayor del año + 1. Cuenta
+ *  también los RECHAZADOS, para no proponer un número que ya se usó. Es solo la propuesta:
+ *  la base tiene la última palabra (trigger de step51) y nunca repite un número. */
+export const nextProjectCode = (state: Pick<AppState, 'projects' | 'rejectedProjects'>) => {
+  const year = new Date().getFullYear()
+  const re = new RegExp(`^PRY-${year}-(\\d+)$`)
+  const max = [...state.projects, ...state.rejectedProjects].reduce((m, p) => {
+    const mt = re.exec(p.code || '')
+    return mt ? Math.max(m, parseInt(mt[1], 10)) : m
+  }, 0)
+  return `PRY-${year}-${String(max + 1).padStart(3, '0')}`
+}
 
 /** Construye las comisiones de un proyecto finalizado según el estado ACTUAL:
  *  - principal: el % del vendedor del proyecto sobre la base (utilidad sin IVA).
@@ -585,18 +598,25 @@ function reducer(state: AppState, a: StateAction): AppState {
     case 'HYDRATE': return { ...state, ...a.data }
     case 'LOGIN': return { ...state, currentUser: a.user }
     case 'LOGOUT': return { ...state, currentUser: null }
-    case 'UPSERT_PROJECT': return { ...state, projects: upsertBy(state.projects, a.project) }
+    case 'UPSERT_PROJECT':
+      // Un proyecto vive en UNA de las dos listas según esté rechazado o no (así un
+      // rechazo o una restauración hechos por otra persona llegan bien por Realtime).
+      return a.project.rejected
+        ? { ...state, projects: state.projects.filter(p => p.id !== a.project.id), rejectedProjects: upsertBy(state.rejectedProjects, a.project) }
+        : { ...state, projects: upsertBy(state.projects, a.project), rejectedProjects: state.rejectedProjects.filter(p => p.id !== a.project.id) }
     case 'REMOVE_PROJECT':
       return {
         ...state,
         projects: state.projects.filter(p => p.id !== a.id),
+        rejectedProjects: state.rejectedProjects.filter(p => p.id !== a.id),
         clientPayments: state.clientPayments.filter(c => c.projectId !== a.id),
         // Los abonos del banco ligados a ese proyecto vuelven a "sin asignar" (la base hace SET NULL).
         bankTxs: state.bankTxs.map(t => (t.projectId === a.id ? { ...t, projectId: undefined, clientPaymentId: undefined, paymentCreated: false } : t)),
       }
     case 'UPSERT_ORDER': return { ...state, orders: upsertBy(state.orders, a.order) }
     case 'REMOVE_ORDER':
-      return { ...state, orders: state.orders.filter(o => o.id !== a.id), payments: state.payments.filter(p => p.orderId !== a.id) }
+      // Sus abonos y su renglón de la cola de almacén se van con ella (la base hace CASCADE).
+      return { ...state, orders: state.orders.filter(o => o.id !== a.id), payments: state.payments.filter(p => p.orderId !== a.id), warehouse: state.warehouse.filter(w => w.orderId !== a.id) }
     case 'UPSERT_PAYMENT': return { ...state, payments: upsertBy(state.payments, a.payment) }
     case 'REMOVE_PAYMENT': return { ...state, payments: state.payments.filter(p => p.id !== a.id) }
     case 'UPSERT_CLIENT_PAYMENT': return { ...state, clientPayments: upsertBy(state.clientPayments, a.payment) }
@@ -910,16 +930,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
 
       case 'SAVE_PROJECT': {
+        // Un proyecto rechazado no se edita por aquí (se restaura con RESTORE_REJECTED_PROJECT).
+        if (action.project.id && s.rejectedProjects.some(p => p.id === action.project.id)) return
         const isNew = !action.project.id || !s.projects.some(p => p.id === action.project.id)
         const full: Project = isNew
-          ? { ...(action.project as Project), id: action.project.id ?? uid('p'), created: action.project.created || today(), updated: today() }
+          // El código se calcula AL GUARDAR (no al abrir el formulario): si mientras tanto
+          // alguien más registró una venta, no se propone un número ya tomado.
+          ? { ...(action.project as Project), id: action.project.id ?? uid('p'), code: nextProjectCode(s), created: action.project.created || today(), updated: today() }
           : { ...(action.project as Project), updated: today() }
         rawDispatch({ type: 'UPSERT_PROJECT', project: full })
-        const thunks: (() => Promise<void>)[] = [() => saveProject(full)]
+        const thunks: (() => Promise<void>)[] = []
         if (isNew) {
           const activity: Activity = { id: uid('a'), t: nowISO(), icon: 'flag', who: whoName(s), txt: 'registró nueva venta', tgt: full.code, kind: 'new' }
           rawDispatch({ type: 'PUSH_ACTIVITY', activity })
-          thunks.push(() => saveActivity(activity))
+          // La base valida el código (step51). Si asignó otro (el número propuesto ya se
+          // había usado o lo ganó otra persona), se corrige en pantalla y la Actividad se
+          // guarda ya con el código definitivo.
+          thunks.push(async () => {
+            const code = await saveNewProject(full)
+            if (code !== full.code) {
+              const cur = stateRef.current.projects.find(p => p.id === full.id)
+              if (cur) rawDispatch({ type: 'UPSERT_PROJECT', project: { ...cur, code } })
+              alert(`El código ${full.code} ya estaba ocupado: la venta quedó registrada como ${code}.`)
+            }
+            await saveActivity({ ...activity, tgt: code })
+          })
           // Cuando un VENDEDOR registra una venta, avisa a los administradores para que
           // den seguimiento al proceso. Best-effort: NO va en el lote del proyecto, así
           // que si falla no rompe ni alerta el guardado (solo se loguea). No se agrega al
@@ -939,6 +974,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             }
           }
         } else {
+          thunks.push(() => saveProject(full))
           // Edición: si el proyecto está finalizado y cambió el vendedor o el subtotal de
           // venta (base de la utilidad), recalcula sus comisiones.
           const prev = s.projects.find(p => p.id === full.id)
@@ -953,10 +989,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         rawDispatch({ type: 'REMOVE_PROJECT', id: action.id })
         persist([() => apiDeleteProject(action.id)]); return
 
-      // Rechazar un proyecto: lo ELIMINA con motivo. Queda rastro en Actividad y se
+      // Rechazar un proyecto: NO se borra, se MARCA como rechazado con su motivo (sale de
+      // todas las pantallas y un admin puede restaurarlo). Queda rastro en Actividad y se
       // avisa a los admins y al vendedor dueño. El prospecto ligado vuelve a "En espera"
-      // o, si el rechazado era un DUPLICADO, se religa al proyecto que se queda (sigue
-      // Vendido). Las OC y cobros ligados NO se tocan (conservan su folio).
+      // o, si el rechazado era un DUPLICADO, se religa al proyecto que se queda.
+      // Sus OC vivas y sus cobros se resuelven AQUÍ MISMO (action.orders / action.cobros):
+      // antes se quedaban apuntando a un proyecto borrado y seguían su camino solas.
       case 'REJECT_PROJECT': {
         const proj = s.projects.find(p => p.id === action.id); if (!proj) return
         const thunks: (() => Promise<void>)[] = []
@@ -968,6 +1006,101 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           rawDispatch({ type: 'UPSERT_PROSPECT', prospect: upd })
           thunks.push(() => saveProspect(upd))
         }
+
+        // ---- Órdenes de compra vivas ----
+        const destino = (id?: string) => (id && id !== proj.id ? s.projects.find(p => p.id === id) : undefined)
+        let orders = s.orders
+        const destinos = new Map<string, Project>()          // proyectos que reciben OC
+        const resumenOC: string[] = []
+        for (const o of s.orders.filter(x => x.projectId === proj.id && !x.cancelled)) {
+          const d = action.orders?.find(x => x.id === o.id)
+          const dest = d?.action === 'move' ? destino(d.to) : undefined
+          if (dest) {
+            // La descripción automática ("PRY-… · cliente") sigue al proyecto nuevo.
+            const auto = !o.description.trim() || o.description.trim().startsWith(proj.code)
+            const moved: Order = { ...o, projectId: dest.id, ...(auto ? { description: `${dest.code} · ${sel.clientName(s, dest.client)}` } : {}) }
+            rawDispatch({ type: 'UPSERT_ORDER', order: moved })
+            thunks.push(() => saveOrder(moved))
+            orders = upsertBy(orders, moved)
+            const base = destinos.get(dest.id) ?? dest
+            destinos.set(dest.id, moved.supplierId && !base.suppliers.includes(moved.supplierId)
+              ? { ...base, suppliers: [...base.suppliers, moved.supplierId], updated: today() } : base)
+            resumenOC.push(`${o.number} → ${dest.code}`)
+          } else if (d?.action === 'cancel') {
+            const cancelled: Order = { ...o, cancelled: true }
+            rawDispatch({ type: 'UPSERT_ORDER', order: cancelled })
+            thunks.push(() => saveOrder(cancelled))
+            orders = upsertBy(orders, cancelled)
+            // Si seguía en la cola de almacén (sin terminar), sale de ella.
+            for (const w of s.warehouse.filter(x => x.orderId === o.id && x.status !== 'listo')) {
+              rawDispatch({ type: 'REMOVE_WAREHOUSE_ITEM', id: w.id })
+              thunks.push(() => apiDeleteWarehouseItem(w.id))
+            }
+            resumenOC.push(`${o.number} cancelada`)
+          } else {
+            resumenOC.push(`${o.number} queda por reasignar`)
+          }
+        }
+        for (const [id, dest] of destinos) {
+          if (dest !== s.projects.find(p => p.id === id)) {
+            rawDispatch({ type: 'UPSERT_PROJECT', project: dest })
+            thunks.push(() => saveProject(dest))
+          }
+          // La compra ahora le cuenta al proyecto destino: si ya está finalizado, recalcula.
+          if (dest.stage === 'finalizado') regenCommissions(dest, thunks, { ...s, orders })
+        }
+
+        // ---- Cobros del cliente ----
+        const cobros = s.clientPayments.filter(c => c.projectId === proj.id)
+        const destCobros = action.cobros?.action === 'move' ? destino(action.cobros.to) : undefined
+        let resumenCobros = ''
+        if (cobros.length && destCobros) {
+          let n = s.clientPayments.filter(c => c.projectId === destCobros.id).reduce((m, c) => Math.max(m, c.n), 0)
+          for (const c of [...cobros].sort((a, b) => a.n - b.n)) {
+            const moved: ClientPayment = { ...c, projectId: destCobros.id, n: ++n }
+            rawDispatch({ type: 'UPSERT_CLIENT_PAYMENT', payment: moved })
+            thunks.push(() => saveClientPayment(moved))
+            // El abono del banco del que salió (y sus CFDI) lo siguen.
+            const tx = s.bankTxs.find(t => t.clientPaymentId === c.id)
+            if (tx) {
+              const movedTx: BankTransaction = { ...tx, projectId: destCobros.id }
+              rawDispatch({ type: 'UPSERT_BANK_TX', tx: movedTx })
+              thunks.push(() => saveBankTx(movedTx))
+              for (const doc of s.cfdiDocs.filter(x => x.bankTxId === tx.id)) {
+                const md: CfdiDoc = { ...doc, projectId: destCobros.id }
+                rawDispatch({ type: 'UPSERT_CFDI_DOC', doc: md })
+                thunks.push(() => saveCfdiDoc(md))
+              }
+            }
+          }
+          resumenCobros = `${cobros.length} cobro${cobros.length === 1 ? '' : 's'} → ${destCobros.code}`
+        } else if (cobros.length && action.cobros?.action === 'delete') {
+          for (const c of cobros) {
+            rawDispatch({ type: 'REMOVE_CLIENT_PAYMENT', id: c.id })
+            // Si venía de un abono del banco, ese abono vuelve a "sin asignar" (primero se
+            // suelta el abono y luego se borra el cobro al que apuntaba).
+            const tx = s.bankTxs.find(t => t.clientPaymentId === c.id)
+            if (tx) {
+              const freed: BankTransaction = { ...tx, projectId: undefined, clientPaymentId: undefined, paymentCreated: false }
+              rawDispatch({ type: 'UPSERT_BANK_TX', tx: freed })
+              const freedDocs = s.cfdiDocs.filter(x => x.bankTxId === tx.id && x.projectId).map(x => ({ ...x, projectId: undefined }))
+              for (const doc of freedDocs) rawDispatch({ type: 'UPSERT_CFDI_DOC', doc })
+              thunks.push(() => saveBankTx(freed).then(() => apiDeleteClientPayment(c.id)))
+              for (const doc of freedDocs) thunks.push(() => saveCfdiDoc(doc))
+            } else {
+              thunks.push(() => apiDeleteClientPayment(c.id))
+            }
+          }
+          resumenCobros = `${cobros.length} cobro${cobros.length === 1 ? '' : 's'} eliminado${cobros.length === 1 ? '' : 's'}`
+        }
+
+        // Comisiones PENDIENTES: un proyecto rechazado no tiene nada por pagar. Las pagadas
+        // se conservan (dinero ya entregado); renacen si se restaura y se vuelve a finalizar.
+        for (const c of s.commissions.filter(c => c.projectId === proj.id && c.status === 'pending')) {
+          rawDispatch({ type: 'REMOVE_COMMISSION', id: c.id })
+          thunks.push(() => deleteCommission(c.id))
+        }
+
         // El vendedor dueño se entera del rechazo Y del motivo (salvo que él mismo rechace).
         const sellerUser = s.users.find(u => u.id === proj.seller && u.active)
         if (sellerUser && sellerUser.id !== s.currentUser?.id) {
@@ -977,16 +1110,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             body: `${whoName(s)} rechazó ${proj.code} (${sel.clientName(s, proj.client)}) · Motivo: ${action.reason}`,
           })
         }
-        const activity: Activity = { id: uid('a'), t: nowISO(), icon: 'close', who: whoName(s), txt: `rechazó el proyecto · Motivo: ${action.reason}`, tgt: proj.code, kind: 'info' }
+        const extra = [...resumenOC, resumenCobros].filter(Boolean).join(' · ')
+        const activity: Activity = { id: uid('a'), t: nowISO(), icon: 'close', who: whoName(s), txt: `rechazó el proyecto · Motivo: ${action.reason}${extra ? ` · ${extra}` : ''}`, tgt: proj.code, kind: 'info' }
         rawDispatch({ type: 'PUSH_ACTIVITY', activity })
         thunks.push(() => saveActivity(activity))
         notify(s.users.filter(u => isAdminRole(u.role) && u.active && u.id !== s.currentUser?.id), {
           kind: 'project_rejected',
           title: `Proyecto rechazado: ${proj.code}`,
-          body: `${whoName(s)} lo rechazó · ${sel.clientName(s, proj.client)} · Motivo: ${action.reason}`,
+          body: `${whoName(s)} lo rechazó · ${sel.clientName(s, proj.client)} · Motivo: ${action.reason}${extra ? ` · ${extra}` : ''}`,
         })
-        rawDispatch({ type: 'REMOVE_PROJECT', id: action.id })
-        thunks.push(() => apiDeleteProject(action.id))
+        const rejected: Project = { ...proj, updated: today(), rejected: { at: nowISO(), by: whoName(s), reason: action.reason } }
+        rawDispatch({ type: 'UPSERT_PROJECT', project: rejected })   // pasa a rejectedProjects
+        thunks.push(() => saveProject(rejected))
+        persist(thunks); return
+      }
+
+      // Restaurar un proyecto rechazado: vuelve a Proyectos tal como estaba (misma etapa,
+      // mismo código). Las OC que se dejaron ligadas vuelven a contarle. Solo admin.
+      case 'RESTORE_REJECTED_PROJECT': {
+        if (!isAdminRole(s.currentUser?.role)) return
+        const rej = s.rejectedProjects.find(p => p.id === action.id); if (!rej) return
+        const restored: Project = { ...rej, updated: today() }
+        delete restored.rejected
+        rawDispatch({ type: 'UPSERT_PROJECT', project: restored })
+        const thunks: (() => Promise<void>)[] = [() => saveProject(restored)]
+        if (restored.stage === 'finalizado') regenCommissions(restored, thunks)
+        const activity: Activity = { id: uid('a'), t: nowISO(), icon: 'collapse', who: whoName(s), txt: 'restauró el proyecto rechazado', tgt: restored.code, kind: 'info' }
+        rawDispatch({ type: 'PUSH_ACTIVITY', activity })
+        thunks.push(() => saveActivity(activity))
         persist(thunks); return
       }
 
@@ -1076,6 +1227,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!canAuthorizeOC(s.currentUser)) return
         const o = s.orders.find(x => x.id === action.id)
         if (!o || !ocPendingAuth(o)) return
+        // Una OC de un proyecto RECHAZADO no se libera: primero se reasigna o se cancela.
+        if (sel.orderRejectedProject(s, o)) return
         const full: Order = {
           ...o, authStatus: 'autorizada', authBy: whoName(s), authAt: nowISO(),
           ...(action.filePath ? { file: action.file || o.file, filePath: action.filePath } : {}),
@@ -2609,6 +2762,10 @@ export const sel = {
     return n === Infinity ? 0 : n
   },
 
+  /** Proyecto RECHAZADO al que sigue ligada una OC (o undefined). Una OC así quedó
+   *  "por reasignar": se marca en pantalla y no se puede autorizar hasta moverla o cancelarla. */
+  orderRejectedProject: (state: AppState, o: Pick<Order, 'projectId'>) =>
+    o.projectId ? state.rejectedProjects.find(p => p.id === o.projectId) : undefined,
   /** Comisiones de un proyecto. */
   commissionsForProject: (state: AppState, pid: string) => state.commissions.filter(c => c.projectId === pid),
   /** ¿El proyecto está ARCHIVADO (va al Historial)? = Finalizado + tiene comisiones y

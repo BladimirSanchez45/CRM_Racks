@@ -644,8 +644,13 @@ export function ProspectosPage() {
   // Regresar un prospecto CONVERTIDO a prospecto: desvincula (y opcionalmente elimina) el
   // proyecto que se había creado, y deja el prospecto activo de nuevo ("En espera").
   const doDeconvert = (p: Prospect, deleteProject: boolean) => {
-    if (deleteProject && p.convertedProjectId) dispatch({ type: 'DELETE_PROJECT', id: p.convertedProjectId })
-    dispatch({ type: 'SAVE_PROSPECT', prospect: { ...p, convertedProjectId: undefined, resultado: 'En espera' } })
+    // "Eliminar proyecto" = RECHAZARLO (ya no se borra: queda en Historial → Rechazados y su
+    // código no se reutiliza). El propio rechazo regresa el prospecto a "En espera".
+    if (deleteProject && p.convertedProjectId && state.projects.some(x => x.id === p.convertedProjectId)) {
+      dispatch({ type: 'REJECT_PROJECT', id: p.convertedProjectId, reason: 'Regresado a prospecto', prospecto: 'espera' })
+    } else {
+      dispatch({ type: 'SAVE_PROSPECT', prospect: { ...p, convertedProjectId: undefined, resultado: 'En espera' } })
+    }
     setDeconvert(null)
   }
 
@@ -777,7 +782,7 @@ export function ProspectosPage() {
                             {p.convertedProjectId ? (
                               <>
                                 <Badge color="var(--st-9)" icon="check">{projectCodeOf(p) || 'En Proyectos'}</Badge>
-                                <button className="icon-btn w-8 h-8" title="Regresar a prospecto (desvincular / eliminar el proyecto)" onClick={() => setDeconvert(p)}><Icon name="collapse" size={13} /></button>
+                                <button className="icon-btn w-8 h-8" title="Regresar a prospecto (desvincular / rechazar el proyecto)" onClick={() => setDeconvert(p)}><Icon name="collapse" size={13} /></button>
                               </>
                             ) : p.resultado === 'Vendido' ? (
                               <>
@@ -834,13 +839,15 @@ export function ProspectosPage() {
       )}
       {deconvert && (() => {
         const proj = deconvert.convertedProjectId ? state.projects.find(x => x.id === deconvert.convertedProjectId) : undefined
+        // Con OC vivas o cobros, el rechazo se hace desde Proyectos: ahí se decide qué pasa con cada uno.
+        const conDinero = !!proj && (sel.ordersForProject(state, proj.id).some(o => !o.cancelled) || sel.clientPaymentsForProject(state, proj.id).length > 0)
         return (
           <Modal width={480} icon="collapse" title="Regresar a prospecto" sub={deconvert.name} onClose={() => setDeconvert(null)}
             footer={<>
               <button className="btn btn-ghost" onClick={() => setDeconvert(null)}>Cancelar</button>
               <div className="flex-1"></div>
               <button className="btn btn-ghost" onClick={() => doDeconvert(deconvert, false)}>Solo desvincular</button>
-              <button className="btn btn-danger" onClick={() => doDeconvert(deconvert, true)}><Icon name="trash" size={14} /> Eliminar proyecto</button>
+              <button className={'btn btn-danger' + (conDinero || !proj ? ' opacity-50' : '')} disabled={conDinero || !proj} onClick={() => doDeconvert(deconvert, true)}><Icon name="close" size={14} /> Rechazar proyecto</button>
             </>}>
             <p className="text-[13px] text-tx-1 mb-3">
               El prospecto <b>{deconvert.name}</b> volverá a estar activo (resultado <b>En espera</b>) y podrás gestionarlo de nuevo.
@@ -849,8 +856,9 @@ export function ProspectosPage() {
               {proj ? <>Proyecto vinculado: <span className="mono text-acc">{proj.code}</span> · {sel.clientName(state, proj.client)}</> : 'El proyecto vinculado ya no existe.'}
               <ul className="mt-2 list-disc pl-4 space-y-1">
                 <li><b>Solo desvincular</b>: conserva el proyecto en Proyectos, pero el prospecto ya no lo apunta.</li>
-                <li><b>Eliminar proyecto</b>: borra el proyecto{proj ? ` ${proj.code}` : ''} y deja el prospecto en la lista.</li>
+                <li><b>Rechazar proyecto</b>: el proyecto{proj ? ` ${proj.code}` : ''} sale de Proyectos (queda en Historial → Rechazados, no se borra) y el prospecto vuelve a la lista.</li>
               </ul>
+              {conDinero && <div className="mt-2 font-semibold" style={{ color: 'var(--warn)' }}>Este proyecto tiene órdenes de compra o cobros: recházalo desde Proyectos, donde se decide qué pasa con cada uno.</div>}
             </div>
           </Modal>
         )

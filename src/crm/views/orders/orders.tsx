@@ -28,6 +28,9 @@ const itemsTotals = (items: OcItem[]) => {
 /** Descripción de la OC = código del proyecto + cliente (o su descripción libre). */
 const ocDesc = (state: AppState, o: Order) => {
   if (o.projectId) { const p = state.projects.find(x => x.id === o.projectId); if (p) return `${p.code} · ${sel.clientName(state, p.client)}` }
+  // Su proyecto fue rechazado y la OC quedó por reasignar: que se note en vez de parecer vigente.
+  const rej = sel.orderRejectedProject(state, o)
+  if (rej) return `${rej.code} (RECHAZADO) · ${sel.clientName(state, rej.client)}`
   return o.description
 }
 
@@ -221,7 +224,13 @@ const projectWithOcDoc = (proj: Project, fileName: string, path: string): Projec
 
 /** Badge "Por autorizar" de una OC pendiente (nada si ya está autorizada). */
 export function OcAuthBadge({ order }: { order: Order }) {
-  return ocPendingAuth(order) ? <Badge color="var(--warn)">Por autorizar</Badge> : null
+  const { state } = useStore()
+  // OC que sigue ligada a un proyecto RECHAZADO (se dejó "por reasignar" al rechazarlo).
+  const rej = !order.cancelled ? sel.orderRejectedProject(state, order) : undefined
+  return <>
+    {ocPendingAuth(order) && <Badge color="var(--warn)">Por autorizar</Badge>}
+    {rej && <> <Badge color="var(--danger)">Proyecto rechazado</Badge></>}
+  </>
 }
 
 /* ---- AUTORIZA una OC pendiente: regenera el PDF ya SIN la franja de "pendiente" (con el
@@ -230,6 +239,13 @@ export function OcAuthBadge({ order }: { order: Order }) {
    autoriza de todos modos y se avisa: el documento se regenera al volver a guardarla. ---- */
 export async function authorizeOrder(state: AppState, dispatch: (a: Action) => void, o: Order) {
   if (!canAuthorizeOC(state.currentUser) || !ocPendingAuth(o)) return
+  // Candado: una OC de un proyecto rechazado no se libera (así fue como una compra de un
+  // proyecto ya rechazado llegó a autorizarse días después).
+  const rej = sel.orderRejectedProject(state, o)
+  if (rej) {
+    alert(`No se puede autorizar ${o.number}: su proyecto ${rej.code} fue rechazado${rej.rejected?.reason ? ` (${rej.rejected.reason})` : ''}.\n\nEdita la OC y asígnale el proyecto correcto, o cancélala.`)
+    return
+  }
   try {
     const ok: Order = { ...o, authStatus: 'autorizada', authBy: state.currentUser?.name ?? '', authAt: new Date().toISOString() }
     const blob = await buildOcPdf(state, ok, o.items || [])
