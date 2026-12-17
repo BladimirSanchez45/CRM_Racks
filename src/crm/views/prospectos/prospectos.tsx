@@ -5,7 +5,7 @@
 //  prellenando el formulario con los datos del prospecto.
 // ============================================================
 import * as React from 'react'
-import { useStore, sel, fmtMoney, fmtDateShort, daysBetween, diasEntre, TODAY_ISO, uid, isDireccion, isMarketing, canSeeAllProspects, canOpenProspectDetail, SISTEMAS, SISTEMA_OTRO, ORIGENES, ORIGEN_OTRO, ESTADOS_MX, DIVISIONES, normalizeOrigen, normalizeSistema, anunciosDe, prospectFolio } from '../../core/data'
+import { useStore, sel, fmtMoney, fmtDateShort, daysBetween, diasEntre, TODAY_ISO, uid, canEditProspects, canManageProspects, canSeeAllProspects, canOpenProspectDetail, SISTEMAS, SISTEMA_OTRO, ORIGENES, ORIGEN_OTRO, ESTADOS_MX, DIVISIONES, normalizeOrigen, normalizeSistema, anunciosDe, prospectFolio } from '../../core/data'
 import { Modal, Field, Input, TextArea, Select, MoneyInput, FileField, DocChip, Badge, Avatar, Empty, KPI, Confirm, Combobox, useUnsavedGuard, useFitTableHeight } from '../../core/ui'
 import { Icon } from '../../core/icons'
 import { ProjectForm } from '../projects/project_views'
@@ -333,7 +333,7 @@ const hoyISO = () => {
 function ProspectComments({ prospect, onClose }: { prospect: Prospect; onClose: () => void }) {
   const { state, dispatch } = useStore()
   const me = state.currentUser
-  const readOnly = isDireccion(me?.role) || isMarketing(me?.role)
+  const readOnly = !canEditProspects(me)
   const p = state.prospects.find(x => x.id === prospect.id) || prospect
   const comments = p.comments || []
   const [text, setText] = React.useState('')
@@ -382,7 +382,7 @@ function ProspectComments({ prospect, onClose }: { prospect: Prospect; onClose: 
 function ProspectEval({ prospect, onClose }: { prospect: Prospect; onClose: () => void }) {
   const { state, dispatch } = useStore()
   const me = state.currentUser
-  const readOnly = isDireccion(me?.role) || isMarketing(me?.role)
+  const readOnly = !canEditProspects(me)
   const p = state.prospects.find(x => x.id === prospect.id) || prospect
   const [e, setE] = React.useState<ProspectEvaluation>(() => p.evaluacion
     ? { ...p.evaluacion }
@@ -495,7 +495,8 @@ function ProspectLink({ prospect, onClose }: { prospect: Prospect; onClose: () =
 export function ProspectosPage() {
   const { state, dispatch } = useStore()
   const me = state.currentUser
-  const readOnly = isDireccion(me?.role) || isMarketing(me?.role)   // dirección y marketing: solo lectura
+  const readOnly = !canEditProspects(me)   // dirección y marketing: solo lectura (salvo los autorizados)
+  const canManage = canManageProspects(me)   // crear, eliminar y pasar la venta a Proyectos
   // En solo lectura, el clic en un renglón abre la ficha de consulta solo a quien está autorizado.
   const canDetail = canOpenProspectDetail(me)
 
@@ -727,7 +728,7 @@ export function ProspectosPage() {
         <div className="sec-title m-0"><h2>Prospectos</h2><span className="sub">Seguimiento de leads antes de registrar la venta</span></div>
         <div className="flex gap-2.5 items-center">
           <button className="btn btn-ghost" title="Exportar a Excel: el mes filtrado, un rango o todos los meses (con los demás filtros de la tabla)" onClick={() => setXls(true)}><Icon name="download" size={15} /> Exportar Excel</button>
-          {!readOnly && <button className="btn btn-primary" onClick={() => setForm({})}><Icon name="plus" size={15} /> Nuevo prospecto</button>}
+          {canManage && <button className="btn btn-primary" onClick={() => setForm({})}><Icon name="plus" size={15} /> Nuevo prospecto</button>}
         </div>
       </div>
       {xls && (
@@ -833,12 +834,12 @@ export function ProspectosPage() {
                             {p.convertedProjectId ? (
                               <>
                                 <Badge color="var(--st-9)" icon="check">{projectCodeOf(p) || 'En Proyectos'}</Badge>
-                                <button className="icon-btn w-8 h-8" title="Regresar a prospecto (desvincular / rechazar el proyecto)" onClick={() => setDeconvert(p)}><Icon name="collapse" size={13} /></button>
+                                {canManage && <button className="icon-btn w-8 h-8" title="Regresar a prospecto (desvincular / rechazar el proyecto)" onClick={() => setDeconvert(p)}><Icon name="collapse" size={13} /></button>}
                               </>
                             ) : p.resultado === 'Vendido' ? (
                               <>
-                                <button className="btn btn-primary btn-sm h-8 whitespace-nowrap" onClick={() => setConvert(p)}><Icon name="flag" size={13} /> Registrar venta</button>
-                                <button className="icon-btn w-8 h-8" title="Ligar a una venta que ya está registrada en Proyectos" onClick={() => setLink(p)}><Icon name="clip" size={13} /></button>
+                                {canManage && <button className="btn btn-primary btn-sm h-8 whitespace-nowrap" onClick={() => setConvert(p)}><Icon name="flag" size={13} /> Registrar venta</button>}
+                                {canManage && <button className="icon-btn w-8 h-8" title="Ligar a una venta que ya está registrada en Proyectos" onClick={() => setLink(p)}><Icon name="clip" size={13} /></button>}
                                 <button className="icon-btn w-8 h-8" title="Deshacer 'Vendido' (regresar a En espera)" onClick={() => unmarkSold(p)}><Icon name="collapse" size={13} /></button>
                               </>
                             ) : (
@@ -848,7 +849,7 @@ export function ProspectosPage() {
                               </>
                             )}
                             <button className="icon-btn w-8 h-8" title="Editar" onClick={() => abrir(p)}><Icon name="edit" size={13} /></button>
-                            <button className="icon-btn w-8 h-8" title="Eliminar" onClick={() => setDel(p)}><Icon name="trash" size={13} /></button>
+                            {canManage && <button className="icon-btn w-8 h-8" title="Eliminar" onClick={() => setDel(p)}><Icon name="trash" size={13} /></button>}
                           </>
                         )}
                         {(() => {
@@ -925,7 +926,8 @@ export function ProspectosPage() {
 export function PerdidosPage() {
   const { state, dispatch } = useStore()
   const me = state.currentUser
-  const readOnly = isDireccion(me?.role) || isMarketing(me?.role)
+  const readOnly = !canEditProspects(me)
+  const canManage = canManageProspects(me)
   const verTodo = canSeeAllProspects(me)
 
   const [q, setQ] = React.useState('')
@@ -1006,7 +1008,7 @@ export function PerdidosPage() {
                         <Icon name="comment" size={13} />
                         {(p.comments?.length || 0) > 0 && <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 grid place-items-center rounded-full text-white text-[9px] font-bold leading-none" style={{ background: 'var(--acc)' }}>{p.comments!.length}</span>}
                       </button>
-                      {!readOnly && <button className="icon-btn w-8 h-8" title="Eliminar" onClick={() => setDel(p)}><Icon name="trash" size={13} /></button>}
+                      {canManage && <button className="icon-btn w-8 h-8" title="Eliminar" onClick={() => setDel(p)}><Icon name="trash" size={13} /></button>}
                     </div>
                   </td>
                 </tr>

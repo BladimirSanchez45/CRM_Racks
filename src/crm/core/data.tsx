@@ -154,6 +154,14 @@ export const isMarketing = (role?: Role | null) => role === 'marketing'
 export const PROSPECT_DETAIL_EMAILS = ['drios@ccracksmexico.com']
 export const canOpenProspectDetail = (u?: { role?: Role; email?: string } | null) =>
   !!u && (isDireccion(u.role) || (!!u.email && PROSPECT_DETAIL_EMAILS.includes(u.email.toLowerCase())))
+/** Quién puede MODIFICAR prospectos ya registrados (datos, resultado, comentarios, calidad):
+ *  todos menos Dirección y Marketing, más las personas de esta lista (por correo). */
+export const PROSPECT_EDIT_EMAILS = ['drios@ccracksmexico.com']
+export const canEditProspects = (u?: { role?: Role; email?: string } | null) =>
+  canManageProspects(u) || (!!u?.email && PROSPECT_EDIT_EMAILS.includes(u.email.toLowerCase()))
+/** Quién además los crea, los elimina y registra, liga o deshace su venta en Proyectos. */
+export const canManageProspects = (u?: { role?: Role } | null) =>
+  !!u && !isDireccion(u.role) && !isMarketing(u.role)
 
 /* ---- Agenda compartida ----
    Una anotación con `participants` aparece en la agenda de todos ellos. El
