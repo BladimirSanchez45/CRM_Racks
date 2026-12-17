@@ -283,7 +283,7 @@ export const fmtK = (n?: number | null) => {
    Los formularios ofrecen estas opciones más "Otro (Especificar)" (texto libre). */
 export const SISTEMAS = [
   'Minirack estándar', 'Minirack especial', 'Selectivo', 'Entrepiso', 'Mezzanine', 'Cantilever',
-  'Pushback', 'Dinámico', 'Drive In', 'Carton Flow', 'Accesorios',
+  'Pushback', 'Dinámico', 'Drive In', 'Carton Flow', 'Estantería', 'Accesorios',
 ]
 export const SISTEMA_OTRO = 'Otro (Especificar)'
 /** Sin acentos, minúsculas, espacios colapsados: para comparar textos capturados a mano. */

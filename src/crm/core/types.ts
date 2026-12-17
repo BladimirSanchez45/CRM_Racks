@@ -729,7 +729,7 @@ export interface Prospect {
   /** Cotización principal (legado, se conserva = primera de `cotizaciones`). */
   cotizacion?: string          // Nombre del archivo de cotización
   cotizacionPath?: string      // Ruta del archivo en Storage
-  /** Cotizaciones del prospecto (hasta 3): a veces se cotiza más de una opción. */
+  /** Cotizaciones del prospecto (hasta 10; también llegan de Raxium): a veces se cotiza más de una opción. */
   cotizaciones?: { name: string; path?: string }[]
   costo?: number               // COSTO / monto cotizado (prellenaría el subtotal de la venta)
   resultado: ProspectResultado

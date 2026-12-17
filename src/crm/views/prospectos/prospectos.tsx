@@ -5,7 +5,7 @@
 //  prellenando el formulario con los datos del prospecto.
 // ============================================================
 import * as React from 'react'
-import { useStore, sel, fmtMoney, fmtDateShort, daysBetween, TODAY_ISO, uid, isDireccion, isMarketing, canSeeAllProspects, canOpenProspectDetail, SISTEMAS, SISTEMA_OTRO, ORIGENES, ORIGEN_OTRO, ESTADOS_MX, DIVISIONES, normalizeOrigen, normalizeSistema, anunciosDe, prospectFolio } from '../../core/data'
+import { useStore, sel, fmtMoney, fmtDateShort, daysBetween, diasEntre, TODAY_ISO, uid, isDireccion, isMarketing, canSeeAllProspects, canOpenProspectDetail, SISTEMAS, SISTEMA_OTRO, ORIGENES, ORIGEN_OTRO, ESTADOS_MX, DIVISIONES, normalizeOrigen, normalizeSistema, anunciosDe, prospectFolio } from '../../core/data'
 import { Modal, Field, Input, TextArea, Select, MoneyInput, FileField, DocChip, Badge, Avatar, Empty, KPI, Confirm, Combobox, useUnsavedGuard, useFitTableHeight } from '../../core/ui'
 import { Icon } from '../../core/icons'
 import { ProjectForm } from '../projects/project_views'
@@ -22,6 +22,13 @@ const ESTADO_COLOR: Record<ProspectEstado, string> = {
 const RESULTADO_COLOR: Record<ProspectResultado, string> = {
   'En espera': 'var(--warn)', Vendido: 'var(--ok)', Perdido: 'var(--danger)',
 }
+
+/** ¿Lo creó Raxium hace poco? La base les pone id "rx" + 16 hexadecimales (step52). El tope de
+ *  días evita que en un navegador nuevo, sin registro de vistos, salgan marcados los viejos. */
+const DIAS_NUEVO_RAXIUM = 7
+const esRecienteRaxium = (p: Prospect) =>
+  /^rx[0-9a-f]{16}$/.test(p.id) && p.resultado === 'En espera' && !!p.createdAt &&
+  (diasEntre(p.createdAt, TODAY_ISO) ?? 99) <= DIAS_NUEVO_RAXIUM
 
 /* ---- Evaluación rápida de calidad del prospecto (5 criterios × 5/3/1) ---- */
 type EvalKey = 'necesidad' | 'autoridad' | 'informacion' | 'urgencia' | 'presupuesto'
@@ -128,7 +135,27 @@ type ProspectFormState = {
   convertedProjectId?: string; createdAt?: string
 }
 /** Máximo de cotizaciones que se pueden adjuntar a un prospecto. */
-const MAX_COTIZACIONES = 3
+const MAX_COTIZACIONES = 10   // la base usa el mismo tope con lo que llega de Raxium (step52)
+/** Aplica lo que el usuario cambió en el formulario sobre la versión ACTUAL del prospecto.
+ *  Mientras el formulario está abierto puede llegar una cotización de Raxium (o el cambio
+ *  de otra persona): lo que el usuario no tocó se queda como está ahora, no como estaba al
+ *  abrir. Las cotizaciones se combinan: se respetan las que agregó y las que quitó. */
+function mergeProspect(base: Prospect, actual: Prospect, editado: ProspectInput): ProspectInput {
+  const out: Record<string, unknown> = { ...actual }
+  const b = base as unknown as Record<string, unknown>
+  for (const [k, v] of Object.entries(editado)) {
+    if (k.startsWith('cotizacion')) continue
+    if (JSON.stringify(v ?? '') !== JSON.stringify(b[k] ?? '')) out[k] = v
+  }
+  type Cot = { name: string; path?: string }
+  const key = (c: Cot) => c.path || c.name
+  const lista = (x: Prospect): Cot[] => x.cotizaciones?.length ? x.cotizaciones : (x.cotizacion ? [{ name: x.cotizacion, path: x.cotizacionPath }] : [])
+  const antes = new Set(lista(base).map(key)), quedan = new Set((editado.cotizaciones || []).map(key))
+  const actuales = lista(actual).filter(c => quedan.has(key(c)) || !antes.has(key(c)))
+  const ya = new Set(actuales.map(key))
+  const cotizaciones = [...actuales, ...(editado.cotizaciones || []).filter(c => !antes.has(key(c)) && !ya.has(key(c)))]
+  return { ...out, cotizaciones, cotizacion: cotizaciones[0]?.name, cotizacionPath: cotizaciones[0]?.path } as ProspectInput
+}
 /** `readOnly` = ficha de consulta: mismos campos, deshabilitados y sin Guardar
  *  (las cotizaciones sí se pueden abrir). */
 function ProspectForm({ prospect, onClose, readOnly = false }: { prospect?: Prospect; onClose: () => void; readOnly?: boolean }) {
@@ -186,7 +213,8 @@ function ProspectForm({ prospect, onClose, readOnly = false }: { prospect?: Pros
       cotizacion: p.cotizaciones[0]?.name, cotizacionPath: p.cotizaciones[0]?.path,
       convertedProjectId: p.convertedProjectId,
     }
-    dispatch({ type: 'SAVE_PROSPECT', prospect: payload }); onClose()
+    const actual = prospect && state.prospects.find(x => x.id === prospect.id)
+    dispatch({ type: 'SAVE_PROSPECT', prospect: prospect && actual ? mergeProspect(prospect, actual, payload) : payload }); onClose()
   }
   return (
     <Modal width={640} icon={readOnly ? 'eye' : prospect ? 'edit' : 'plus'} title={readOnly ? 'Prospecto' : prospect ? 'Editar prospecto' : 'Nuevo prospecto'}
@@ -263,7 +291,7 @@ function ProspectForm({ prospect, onClose, readOnly = false }: { prospect?: Pros
       </fieldset>
       {/* Fuera del fieldset: en modo consulta las cotizaciones deben poder abrirse. */}
       <div className="grid grid-cols-2 gap-3.5 mt-3.5">
-        {/* Hasta 3 cotizaciones: a veces se cotiza más de una opción al mismo prospecto. */}
+        {/* Hasta MAX_COTIZACIONES: a veces se cotiza más de una opción al mismo prospecto. */}
         <Field label={`Cotizaciones (${p.cotizaciones.length}/${MAX_COTIZACIONES})`} span={2}>
           <div className="flex flex-col gap-2">
             {p.cotizaciones.map((c, i) => (
@@ -439,7 +467,8 @@ function ProspectLink({ prospect, onClose }: { prospect: Prospect; onClose: () =
     }))
   const save = () => {
     if (!pid) return
-    dispatch({ type: 'SAVE_PROSPECT', prospect: { ...prospect, resultado: 'Vendido', convertedProjectId: pid } })
+    const actual = state.prospects.find(x => x.id === prospect.id) || prospect   // pudo cambiar con la ventana abierta
+    dispatch({ type: 'SAVE_PROSPECT', prospect: { ...actual, resultado: 'Vendido', convertedProjectId: pid } })
     onClose()
   }
   return (
@@ -495,6 +524,22 @@ export function ProspectosPage() {
     </th>
   )
   const tabla = useFitTableHeight()
+
+  // Marcador "Nuevo · Raxium": por usuario y guardado en el navegador (como en Cobranza).
+  // Se quita al abrir el prospecto.
+  const seenKey = `prospectos_raxium_seen_v1_${me?.id ?? 'anon'}`
+  const [seen, setSeen] = React.useState<Set<string>>(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem(seenKey) || '[]')) } catch { return new Set<string>() }
+  })
+  const isNew = (p: Prospect) => esRecienteRaxium(p) && !seen.has(p.id)
+  const abrir = (p: Prospect) => {
+    if (isNew(p)) {
+      const next = new Set(seen).add(p.id)
+      try { localStorage.setItem(seenKey, JSON.stringify([...next])) } catch { /* ignore */ }
+      setSeen(next)
+    }
+    setForm(p)
+  }
 
   const sellerName = (id: string) => sellerNameOf(state, id)
 
@@ -558,6 +603,8 @@ export function ProspectosPage() {
     return arr.sort((a, b) => { const va = val(a), vb = val(b); return (va > vb ? 1 : va < vb ? -1 : 0) * sort.dir })
   }
   ordenar(rows)
+  // Sin un orden elegido, los nuevos de Raxium van arriba.
+  if (!sort.key) rows.sort((a, b) => Number(isNew(b)) - Number(isNew(a)))
 
   // Opciones de vendedor (ids presentes en los prospectos VISIBLES).
   const sellerOpts = [...new Set(visibles.map(p => p.seller).filter(Boolean))]
@@ -669,7 +716,8 @@ export function ProspectosPage() {
     obs: `Prospecto: ${pr.name}${pr.empresa ? ' · ' + pr.empresa : ''}${pr.phone ? ' · Tel: ' + pr.phone : ''}${pr.email ? ' · ' + pr.email : ''}`,
   })
   const onConverted = (pr: Prospect, project: Project) => {
-    dispatch({ type: 'SAVE_PROSPECT', prospect: { ...pr, resultado: 'Vendido', convertedProjectId: project.id } })
+    const actual = state.prospects.find(x => x.id === pr.id) || pr   // pudo cambiar mientras se capturaba la venta
+    dispatch({ type: 'SAVE_PROSPECT', prospect: { ...actual, resultado: 'Vendido', convertedProjectId: project.id } })
     setConvert(null)
   }
 
@@ -749,9 +797,12 @@ export function ProspectosPage() {
               {rows.map(p => {
                 const sg = seguimiento(p)
                 return (
-                  <tr key={p.id} onClick={() => (!readOnly || canDetail) && setForm(p)} style={readOnly && !canDetail ? { cursor: 'default' } : undefined}>
+                  <tr key={p.id} onClick={() => (!readOnly || canDetail) && abrir(p)} style={readOnly && !canDetail ? { cursor: 'default' } : undefined}>
                     <td className="mono text-[12px] text-tx-2 whitespace-nowrap">{prospectFolio(p) || '—'}</td>
-                    <td className="font-semibold text-tx-1 text-[12.5px]">{p.name}</td>
+                    <td className="font-semibold text-tx-1 text-[12.5px]">
+                      {p.name}
+                      {isNew(p) && <div className="mt-1 whitespace-nowrap" title="Cliente nuevo que llegó de Raxium. La marca se quita al abrirlo."><Badge solid color="var(--acc)">Nuevo · Raxium</Badge></div>}
+                    </td>
                     <td className="text-[12px]">{sellerName(p.seller)}</td>
                     <td className="text-tx-2 text-[12px]">{p.empresa || '—'}</td>
                     <td className="mono text-[12px]">{p.phone || '—'}</td>
@@ -796,7 +847,7 @@ export function ProspectosPage() {
                                 <button className="icon-btn w-8 h-8" title="Marcar como perdido (el cliente ya no responde)" onClick={() => markLost(p)}><Icon name="eyeOff" size={13} /></button>
                               </>
                             )}
-                            <button className="icon-btn w-8 h-8" title="Editar" onClick={() => setForm(p)}><Icon name="edit" size={13} /></button>
+                            <button className="icon-btn w-8 h-8" title="Editar" onClick={() => abrir(p)}><Icon name="edit" size={13} /></button>
                             <button className="icon-btn w-8 h-8" title="Eliminar" onClick={() => setDel(p)}><Icon name="trash" size={13} /></button>
                           </>
                         )}
